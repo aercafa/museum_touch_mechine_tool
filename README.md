@@ -4,25 +4,60 @@
 
 ## 启动
 
+环境要求：
+
+```text
+Node.js >= 20
+npm >= 10
+```
+
+在另一台设备首次部署：
+
+```bash
+git clone https://github.com/aercafa/museum_touch_mechine_tool.git
+cd museum_touch_mechine_tool
+npm ci
+npm run build
+npm run start:open
+```
+
 开发模式：
 
 ```bash
-npm install
+npm ci
 npm run dev
 ```
 
 生产模式：
 
 ```bash
-npm install
+npm ci
 npm run build
 npm start
+```
+
+启动并自动打开浏览器：
+
+```bash
+npm run start:open
 ```
 
 生产模式访问：
 
 ```text
 http://127.0.0.1:3100
+```
+
+如果 3100 端口被占用：
+
+```bash
+PORT=3210 npm start
+```
+
+Windows PowerShell：
+
+```powershell
+$env:PORT=3210; npm start
 ```
 
 ## 数据目录
@@ -34,6 +69,16 @@ data/settings.json       设置
 data/exports/            导出目录
 attachments/             附件归档
 backups/                 保存前备份
+```
+
+这些目录会在第一次启动时自动生成。它们属于本地运行数据，不会随 GitHub 同步。
+
+如果要把真实数据迁移到另一台设备，需要单独复制：
+
+```text
+data/
+attachments/
+backups/   可选
 ```
 
 ## 尺寸清单字段
@@ -62,3 +107,12 @@ inch,screenType,outerWidth,outerHeight,displayWidth,displayHeight
 - 统计数字卡片和柱状图。
 - CSV 导出。
 - 设置页维护常用选项。
+
+## 部署检查
+
+更完整的部署和安全检查见：
+
+```text
+docs/deployment-checklist.md
+docs/local-deployment-github-security-proposal.md
+```

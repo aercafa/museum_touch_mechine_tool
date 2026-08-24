@@ -3,12 +3,17 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=20",
+    "npm": ">=10"
+  },
   "scripts": {
     "dev": "concurrently -n server,client -c cyan,green \"npm run dev:server\" \"npm run dev:client\"",
     "dev:server": "tsx watch app/server/src/index.ts",
     "dev:client": "vite --host 127.0.0.1 app/client",
     "build": "tsc -p tsconfig.server.json && tsc -p app/client/tsconfig.json && vite build app/client",
     "start": "node dist/server/index.js",
+    "start:open": "node scripts/start-local.mjs",
     "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p app/client/tsconfig.json --noEmit"
   },
   "dependencies": {
