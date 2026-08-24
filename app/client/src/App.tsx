@@ -1,0 +1,93 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
+import { ErrorState, Skeleton } from "./components/Feedback";
+import { ProjectSidebar } from "./components/ProjectSidebar";
+import { ProjectView } from "./components/ProjectView";
+import { SettingsView } from "./components/SettingsView";
+import { StatsView } from "./components/StatsView";
+import { useAppState } from "./hooks/useAppState";
+import { useUiStore } from "./store/uiStore";
+import { api } from "./utils/api";
+
+export function App() {
+  const queryClient = useQueryClient();
+  const { data, error, isLoading, refetch } = useAppState();
+  const selectedProjectId = useUiStore((state) => state.selectedProjectId);
+  const setSelectedProjectId = useUiStore((state) => state.setSelectedProjectId);
+  const view = useUiStore((state) => state.view);
+  const setView = useUiStore((state) => state.setView);
+  const toast = useUiStore((state) => state.toast);
+  const clearToast = useUiStore((state) => state.clearToast);
+  const createProject = useMutation({
+    mutationFn: () => api.createProject({ name: "新建博物馆项目", phase: "设计阶段", note: "" }),
+    onSuccess: (project) => {
+      setSelectedProjectId(project.id);
+      queryClient.invalidateQueries({ queryKey: ["app-state"] });
+    }
+  });
+
+  const projects = data?.database.projects.filter((project) => !project.deleted) || [];
+  const selectedProject = projects.find((project) => project.id === selectedProjectId) || projects[0] || null;
+
+  useEffect(() => {
+    if (!selectedProjectId && selectedProject) {
+      setSelectedProjectId(selectedProject.id);
+    }
+  }, [selectedProject, selectedProjectId, setSelectedProjectId]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(clearToast, 2400);
+    return () => window.clearTimeout(timer);
+  }, [clearToast, toast]);
+
+  if (error) {
+    return <ErrorState error={error} onRetry={() => refetch()} />;
+  }
+
+  if (isLoading && !data) {
+    return <Skeleton />;
+  }
+
+  if (!data) return null;
+
+  return (
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="brand">
+          <span>工作台</span>
+          <strong>博物馆一体机统计</strong>
+        </div>
+        <button className="primary-button full" disabled={createProject.isPending} onClick={() => createProject.mutate()}>
+          {createProject.isPending ? "创建中..." : "新建项目"}
+        </button>
+        {createProject.error && <div className="inline-error">{createProject.error.message}</div>}
+        <ProjectSidebar projects={projects} selectedProjectId={selectedProject?.id || null} onSelect={setSelectedProjectId} />
+      </aside>
+
+      <main className="main-area">
+        <nav className="topbar">
+          <button className={view === "project" ? "active" : ""} onClick={() => setView("project")}>项目档案</button>
+          <button className={view === "stats" ? "active" : ""} onClick={() => setView("stats")}>统计信息</button>
+          <button className={view === "settings" ? "active" : ""} onClick={() => setView("settings")}>设置</button>
+        </nav>
+
+        {view === "stats" && <StatsView stats={data.stats} />}
+        {view === "settings" && <SettingsView settings={data.settings} sizeItems={data.sizeLibrary.items} />}
+        {view === "project" && selectedProject && (
+          <ProjectView project={selectedProject} settings={data.settings} sizeItems={data.sizeLibrary.items} />
+        )}
+        {view === "project" && !selectedProject && (
+          <div className="view-shell">
+            <div className="empty-state">
+              <h3>还没有项目</h3>
+              <p>点击左侧“新建项目”，开始建立你的第一份一体机统计档案。</p>
+            </div>
+          </div>
+        )}
+      </main>
+
+      {toast && <div className="toast">{toast}</div>}
+    </div>
+  );
+}

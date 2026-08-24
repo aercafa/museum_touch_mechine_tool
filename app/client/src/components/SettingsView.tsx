@@ -1,0 +1,226 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import type { Settings, SizeLibraryItem } from "../types/domain";
+import { api, exportUrl } from "../utils/api";
+
+export function SettingsView({ settings, sizeItems }: { settings: Settings; sizeItems: SizeLibraryItem[] }) {
+  const queryClient = useQueryClient();
+  const [form, setForm] = useState(settings);
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [editableSizes, setEditableSizes] = useState(sizeItems);
+  const save = useMutation({
+    mutationFn: api.updateSettings,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["app-state"] })
+  });
+  const importSize = useMutation({
+    mutationFn: (file: File) => api.importSizeLibrary(file),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["app-state"] })
+  });
+  const saveSizes = useMutation({
+    mutationFn: api.updateSizeLibraryItems,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["app-state"] })
+  });
+  const testAi = useMutation({
+    mutationFn: api.testAi
+  });
+
+  const listValue = (items: string[]) => items.join("\n");
+  const parseList = (value: string) => value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean);
+
+  useEffect(() => {
+    setEditableSizes(sizeItems);
+  }, [sizeItems]);
+
+  function updateSize(index: number, patch: Partial<SizeLibraryItem>) {
+    setEditableSizes((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, ...patch } : item));
+  }
+
+  return (
+    <div className="view-shell settings-view">
+      <div className="view-header">
+        <div>
+          <h1>设置</h1>
+          <p>维护常用参数、尺寸库、导出和数据保护。</p>
+        </div>
+        <button className="primary-button" disabled={save.isPending} onClick={() => save.mutate(form)}>
+          {save.isPending ? "保存中..." : "保存设置"}
+        </button>
+      </div>
+
+      {save.error && <div className="inline-error">{save.error.message}</div>}
+      {save.isSuccess && <div className="inline-success">设置已保存</div>}
+
+      <section className="settings-section">
+        <h2>数据与备份</h2>
+        <label>数据目录<input value={form.dataDirectory} readOnly /></label>
+        <label>附件目录<input value={form.attachmentDirectory} readOnly /></label>
+        <label>自动保存间隔（秒）
+          <input type="number" min={1} value={form.autoSave.intervalSeconds}
+            onChange={(event) => setForm({ ...form, autoSave: { ...form.autoSave, intervalSeconds: Number(event.target.value) } })} />
+        </label>
+        <label>保留备份数量
+          <input type="number" min={1} value={form.backup.keepLatest}
+            onChange={(event) => setForm({ ...form, backup: { ...form.backup, keepLatest: Number(event.target.value) } })} />
+        </label>
+        <label className="check-row">
+          <input type="checkbox" checked={form.deleteProtection.softDelete}
+            onChange={(event) => setForm({ ...form, deleteProtection: { ...form.deleteProtection, softDelete: event.target.checked } })} />
+          开启删除保护（软删除）
+        </label>
+      </section>
+
+      <section className="settings-section">
+        <h2>AI 表格识别（DeepSeek）</h2>
+        <label className="check-row">
+          <input type="checkbox" checked={form.aiRecognition.enabled}
+            onChange={(event) => setForm({ ...form, aiRecognition: { ...form.aiRecognition, enabled: event.target.checked } })} />
+          本地规则识别失败时启用 AI 辅助识别
+        </label>
+        <label>API URL
+          <input value={form.aiRecognition.apiUrl}
+            onChange={(event) => setForm({ ...form, aiRecognition: { ...form.aiRecognition, apiUrl: event.target.value } })} />
+        </label>
+        <label>模型
+          <input value={form.aiRecognition.model}
+            onChange={(event) => setForm({ ...form, aiRecognition: { ...form.aiRecognition, model: event.target.value } })} />
+        </label>
+        <label>API Key
+          <input type="password" value={form.aiRecognition.apiKey}
+            onChange={(event) => setForm({ ...form, aiRecognition: { ...form.aiRecognition, apiKey: event.target.value } })} />
+        </label>
+        <button disabled={testAi.isPending} onClick={() => testAi.mutate()}>
+          {testAi.isPending ? "测试中..." : "测试 AI 连接"}
+        </button>
+        {testAi.data && <div className="inline-success">{testAi.data.message}</div>}
+        {testAi.error && <div className="inline-error">{testAi.error.message}</div>}
+        <div className="inline-note">API Key 仅保存在本地 settings.json。默认关闭，不会主动上传表格。</div>
+      </section>
+
+      <section className="settings-section option-grid">
+        <h2>常用选项</h2>
+        <label>项目阶段<textarea value={listValue(form.projectPhases)}
+          onChange={(event) => setForm({ ...form, projectPhases: parseList(event.target.value) })} /></label>
+        <label>屏幕类型<textarea value={listValue(form.screenTypes)}
+          onChange={(event) => setForm({ ...form, screenTypes: parseList(event.target.value) })} /></label>
+        <label>设备方式<textarea value={listValue(form.deviceModes)}
+          onChange={(event) => setForm({ ...form, deviceModes: parseList(event.target.value) })} /></label>
+        <label>安装方式<textarea value={listValue(form.installations)}
+          onChange={(event) => setForm({ ...form, installations: parseList(event.target.value) })} /></label>
+      </section>
+
+      <section className="settings-section">
+        <h2>尺寸库</h2>
+        <div className="help-card">
+          <strong>推荐设备清单表头写法</strong>
+          <p>第一行建议包含：序号、产品名称、实际物理屏幕显示尺寸、加边框总尺寸、屏幕厚度（mm）含挂件。</p>
+          <p>第二行如有分组表头，可在产品名称下写“电容触摸一体机尺寸”，在下一列写“型号”。</p>
+          <p>识别规则：产品名称提取寸数和屏幕类型；实际物理屏幕显示尺寸作为显示区域长宽；加边框总尺寸作为外形长宽。</p>
+          <p>示例：产品名称“15.6寸电容触摸屏一体机”，显示尺寸“342.16mm×191.59mm”，总尺寸“376.40mm×236.40mm”。</p>
+        </div>
+        <div className="file-row">
+          <input type="file" accept=".csv,.xlsx,.xls" onChange={(event) => setImportFile(event.target.files?.[0] || null)} />
+          <button disabled={!importFile || importSize.isPending} onClick={() => importFile && importSize.mutate(importFile)}>
+            {importSize.isPending ? "导入中..." : "导入尺寸清单"}
+          </button>
+        </div>
+        {importSize.error && <div className="inline-error">{importSize.error.message}</div>}
+        {importSize.data && (
+          <div className="import-summary">
+            <div className={importSize.data.imported ? "inline-success" : "inline-error"}>
+              已导入 {importSize.data.imported} 条尺寸数据 · 识别方式：{importSize.data.mode} · 扫描 {importSize.data.rowsScanned} 行
+            </div>
+            {importSize.data.diagnostics.length > 0 && (
+              <ul>
+                {importSize.data.diagnostics.map((message) => <li key={message}>{message}</li>)}
+              </ul>
+            )}
+            {importSize.data.preview.length > 0 && (
+              <table className="preview-table">
+                <thead>
+                  <tr>
+                    <th>寸数</th>
+                    <th>屏幕类型</th>
+                    <th>外形长</th>
+                    <th>外形宽</th>
+                    <th>显示区长</th>
+                    <th>显示区宽</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {importSize.data.preview.map((item, index) => (
+                    <tr key={`${item.inch}-${item.screenType}-${index}`}>
+                      <td>{item.inch}</td>
+                      <td>{item.screenType}</td>
+                      <td>{item.outerWidth}</td>
+                      <td>{item.outerHeight}</td>
+                      <td>{item.displayWidth}</td>
+                      <td>{item.displayHeight}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        )}
+        <div className="size-editor-header">
+          <h3>尺寸库编辑</h3>
+          <div className="action-row">
+            <button onClick={() => setEditableSizes([...editableSizes, {
+              id: `local-${Date.now()}`,
+              inch: "",
+              screenType: "常规屏",
+              outerWidth: 0,
+              outerHeight: 0,
+              displayWidth: 0,
+              displayHeight: 0
+            }])}>新增尺寸</button>
+            <button disabled={saveSizes.isPending} onClick={() => saveSizes.mutate(editableSizes)}>
+              {saveSizes.isPending ? "保存中..." : "保存尺寸库"}
+            </button>
+          </div>
+        </div>
+        {saveSizes.data && <div className="inline-success">已保存 {saveSizes.data.saved} 条尺寸数据</div>}
+        {saveSizes.error && <div className="inline-error">{saveSizes.error.message}</div>}
+        <div className="size-editor-table">
+          <table className="preview-table">
+            <thead>
+              <tr>
+                <th>寸数</th>
+                <th>屏幕类型</th>
+                <th>外形长</th>
+                <th>外形宽</th>
+                <th>显示区长</th>
+                <th>显示区宽</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {editableSizes.length ? editableSizes.map((item, index) => (
+                <tr key={item.id || index}>
+                  <td><input value={item.inch} onChange={(event) => updateSize(index, { inch: event.target.value })} /></td>
+                  <td><input value={item.screenType} onChange={(event) => updateSize(index, { screenType: event.target.value })} /></td>
+                  <td><input type="number" value={item.outerWidth} onChange={(event) => updateSize(index, { outerWidth: Number(event.target.value) })} /></td>
+                  <td><input type="number" value={item.outerHeight} onChange={(event) => updateSize(index, { outerHeight: Number(event.target.value) })} /></td>
+                  <td><input type="number" value={item.displayWidth} onChange={(event) => updateSize(index, { displayWidth: Number(event.target.value) })} /></td>
+                  <td><input type="number" value={item.displayHeight} onChange={(event) => updateSize(index, { displayHeight: Number(event.target.value) })} /></td>
+                  <td><button className="danger-button" onClick={() => confirm("确认从尺寸库删除这一条？") && setEditableSizes(editableSizes.filter((_, itemIndex) => itemIndex !== index))}>删除</button></td>
+                </tr>
+              )) : (
+                <tr><td colSpan={7}>暂无尺寸数据。可导入清单或手动新增。</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section className="settings-section">
+        <h2>导出</h2>
+        <div className="export-row">
+          <a href={exportUrl("/api/export/all.csv")}>导出全部项目明细 CSV</a>
+          <a href={exportUrl("/api/export/by-inch.csv")}>导出寸数统计 CSV</a>
+          <a href={exportUrl("/api/export/by-device-mode.csv")}>导出设备方式统计 CSV</a>
+        </div>
+      </section>
+    </div>
+  );
+}
