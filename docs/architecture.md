@@ -1,0 +1,44 @@
+# 架构说明
+
+## 模块边界
+
+```text
+app/client/   只负责界面、表单交互、图表展示和用户反馈
+app/server/   负责 API、文件读写、附件归档、导入导出、备份和统计计算
+app/shared/   负责前后端共享类型
+```
+
+前端不维护业务统计口径。项目数量、一体机总数、寸数合并、屏幕类型分类、设备方式统计、软删除过滤和归档数量都由后端 `calculateStats` 统一处理。
+
+## 共享类型
+
+共享类型集中在：
+
+```text
+app/shared/src/domain.ts
+```
+
+前端通过 `app/client/src/types/domain.ts` 转发引用，后端通过 `app/server/src/types.ts` 转发引用。后续字段变更应优先修改共享类型，再修正对应表单、API 和数据迁移逻辑。
+
+## 统计接口
+
+`GET /api/state` 返回完整工作台状态：
+
+```text
+database     项目和一体机条目
+settings     常用参数和运行设置
+sizeLibrary  尺寸库
+stats        后端预计算统计数据
+```
+
+`stats.quantityByInch` 已按寸数合并，同寸数不会因显示/触摸或括号备注拆分。具体屏幕类型明细保留在 `details` 和 `screenTypes` 中，供图表悬停提示或导出使用。
+
+`stats.quantityByInchByCategory` 是后端预计算的分类筛选结果，前端点击筛选按钮时只切换现成数据，不重新计算统计。
+
+## 跨平台原则
+
+- 不写死 Windows 盘符或绝对路径。
+- 后端运行目录基于 `process.cwd()`。
+- 文件路径统一使用 Node `path.join` / `path.resolve`。
+- 打开文件位置按 `process.platform` 分流到 Explorer、Finder 或 `xdg-open`。
+- GitHub 仓库只保存源码和文档，不保存本地业务数据、附件、备份和构建产物。

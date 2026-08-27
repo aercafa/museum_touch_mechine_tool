@@ -505,6 +505,30 @@ app.post(
   })
 );
 
+app.post(
+  "/api/projects/reorder",
+  asyncRoute(async (req, res) => {
+    const database = await readDatabase();
+    const ids: string[] = Array.isArray(req.body.projectIds) ? req.body.projectIds.map((id: unknown) => String(id)) : [];
+    if (!ids.length) {
+      res.status(400).json({ message: "请提供项目排序 ID 列表" });
+      return;
+    }
+
+    const orderMap = new Map<string, number>(ids.map((id, index) => [id, index]));
+    database.projects.sort((left, right) => {
+      const leftOrder = orderMap.get(left.id);
+      const rightOrder = orderMap.get(right.id);
+      if (leftOrder == null && rightOrder == null) return 0;
+      if (leftOrder == null) return 1;
+      if (rightOrder == null) return -1;
+      return leftOrder - rightOrder;
+    });
+    await writeDatabase(database);
+    res.json({ ok: true, projectIds: database.projects.map((project) => project.id) });
+  })
+);
+
 app.patch(
   "/api/projects/:id",
   asyncRoute(async (req, res) => {
@@ -843,7 +867,7 @@ app.get(
   "/api/export/by-inch.csv",
   asyncRoute(async (_req, res) => {
     const database = await readDatabase();
-    sendCsv(res, "寸数统计.csv", statsCsv("寸数 / 屏幕类型", calculateStats(database).quantityByInch));
+    sendCsv(res, "寸数统计.csv", statsCsv("寸数", calculateStats(database).quantityByInch));
   })
 );
 

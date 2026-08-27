@@ -67,6 +67,7 @@ export function ProjectView({
   const [customScreenType, setCustomScreenType] = useState("");
   const [customDeviceMode, setCustomDeviceMode] = useState("");
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
+  const [isItemFormOpen, setIsItemFormOpen] = useState(false);
   const itemFormRef = useRef<HTMLElement | null>(null);
   const baselineProject = useMemo(() => ({
     name: project.name,
@@ -132,6 +133,7 @@ export function ProjectView({
 
   function copyItemToForm(item: DeviceItem) {
     setEditingItemId(null);
+    setIsItemFormOpen(true);
     setItemForm(itemToForm(item));
     setCustomInch("");
     setCustomScreenType("");
@@ -141,6 +143,7 @@ export function ProjectView({
 
   function editItem(item: DeviceItem) {
     setEditingItemId(item.id);
+    setIsItemFormOpen(true);
     setItemForm(itemToForm(item));
     setCustomInch("");
     setCustomScreenType("");
@@ -154,6 +157,12 @@ export function ProjectView({
     setCustomInch("");
     setCustomScreenType("");
     setCustomDeviceMode("");
+  }
+
+  function openNewItemForm() {
+    setEditingItemId(null);
+    setIsItemFormOpen(true);
+    window.setTimeout(() => itemFormRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
   }
 
   async function restoreDraft() {
@@ -195,6 +204,8 @@ export function ProjectView({
   useEffect(() => {
     setProjectForm({ name: project.name, phase: project.phase, note: project.note });
     setAllowArchivedEdit(false);
+    setEditingItemId(null);
+    setIsItemFormOpen(false);
   }, [project.id, project.name, project.phase, project.note]);
 
   return (
@@ -258,37 +269,51 @@ export function ProjectView({
           <div>
             <h2>{editingItemId ? "修改一体机条目" : "一体机配置录入"}</h2>
             <p className="section-help">
-              {editingItemId
+              {!isItemFormOpen
+                ? "录入区已收起，先查看下方已保存条目；需要新增配置时再展开。"
+                : editingItemId
                 ? "正在修改下方卡片中的一条配置。保存后会更新原卡片，取消后回到新增录入。"
                 : "每张卡片代表一种设备配置。可从下方卡片复制到这里，微调后再保存成新的配置。"}
             </p>
           </div>
+          <button className="secondary-button" onClick={() => isItemFormOpen ? setIsItemFormOpen(false) : openNewItemForm()}>
+            {isItemFormOpen ? "收起录入区" : "展开录入区"}
+          </button>
         </div>
-        {editingItemId && (
-          <div className="edit-mode-banner">
-            当前为详情修改模式，保存会覆盖这张卡片的文字参数，附件仍在原条目中保留。
+        {isItemFormOpen ? (
+          <>
+            {editingItemId && (
+              <div className="edit-mode-banner">
+                当前为详情修改模式，保存会覆盖这张卡片的文字参数，附件仍在原条目中保留。
+              </div>
+            )}
+            <ItemForm
+              value={itemForm}
+              settings={settings}
+              inchOptions={inchOptions}
+              customInch={customInch}
+              setCustomInch={setCustomInch}
+              customScreenType={customScreenType}
+              setCustomScreenType={setCustomScreenType}
+              customDeviceMode={customDeviceMode}
+              setCustomDeviceMode={setCustomDeviceMode}
+              disabled={isArchivedLocked}
+              onChange={updateItemForm}
+            />
+            <div className="action-row">
+              <button className="primary-button" disabled={saveItem.isPending || isArchivedLocked || !itemForm.inch || !itemForm.screenType} onClick={() => saveItem.mutate()}>
+                {saveItem.isPending ? "保存中..." : editingItemId ? "保存修改" : "保存一体机条目"}
+              </button>
+              {editingItemId && <button className="secondary-button" disabled={saveItem.isPending} onClick={cancelItemEdit}>取消修改</button>}
+            </div>
+            {saveItem.error && <div className="inline-error">{saveItem.error.message}</div>}
+          </>
+        ) : (
+          <div className="collapsed-entry-summary">
+            <span>当前项目已保存 {activeItems.length} 种配置，共 {total} 台一体机。</span>
+            <button className="secondary-button" onClick={openNewItemForm}>新增一体机配置</button>
           </div>
         )}
-        <ItemForm
-          value={itemForm}
-          settings={settings}
-          inchOptions={inchOptions}
-          customInch={customInch}
-          setCustomInch={setCustomInch}
-          customScreenType={customScreenType}
-          setCustomScreenType={setCustomScreenType}
-          customDeviceMode={customDeviceMode}
-          setCustomDeviceMode={setCustomDeviceMode}
-          disabled={isArchivedLocked}
-          onChange={updateItemForm}
-        />
-        <div className="action-row">
-          <button className="primary-button" disabled={saveItem.isPending || isArchivedLocked || !itemForm.inch || !itemForm.screenType} onClick={() => saveItem.mutate()}>
-            {saveItem.isPending ? "保存中..." : editingItemId ? "保存修改" : "保存一体机条目"}
-          </button>
-          {editingItemId && <button className="secondary-button" disabled={saveItem.isPending} onClick={cancelItemEdit}>取消修改</button>}
-        </div>
-        {saveItem.error && <div className="inline-error">{saveItem.error.message}</div>}
       </section>
 
       <section className="panel">

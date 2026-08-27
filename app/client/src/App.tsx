@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { ErrorState, Skeleton } from "./components/Feedback";
 import { ProjectSidebar } from "./components/ProjectSidebar";
 import { ProjectView } from "./components/ProjectView";
@@ -18,6 +18,7 @@ export function App() {
   const setView = useUiStore((state) => state.setView);
   const toast = useUiStore((state) => state.toast);
   const clearToast = useUiStore((state) => state.clearToast);
+  const [sidebarPreviewMode, setSidebarPreviewMode] = useState<"cards" | "list">("cards");
   const createProject = useMutation({
     mutationFn: () => api.createProject({ name: "新建博物馆项目", phase: "设计阶段", note: "" }),
     onSuccess: (project) => {
@@ -61,8 +62,18 @@ export function App() {
         <button className="primary-button full" disabled={createProject.isPending} onClick={() => createProject.mutate()}>
           {createProject.isPending ? "创建中..." : "新建项目"}
         </button>
+        <div className="sidebar-view-toggle" aria-label="项目栏预览方式">
+          <button className={sidebarPreviewMode === "cards" ? "active" : ""} onClick={() => setSidebarPreviewMode("cards")}>卡片</button>
+          <button className={sidebarPreviewMode === "list" ? "active" : ""} onClick={() => setSidebarPreviewMode("list")}>列表</button>
+        </div>
         {createProject.error && <div className="inline-error">{createProject.error.message}</div>}
-        <ProjectSidebar projects={projects} selectedProjectId={selectedProject?.id || null} onSelect={setSelectedProjectId} />
+        <ProjectSidebar
+          projects={projects}
+          settings={data.settings}
+          selectedProjectId={selectedProject?.id || null}
+          previewMode={sidebarPreviewMode}
+          onSelect={setSelectedProjectId}
+        />
       </aside>
 
       <main className="main-area">

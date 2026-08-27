@@ -7,9 +7,9 @@
     "esModuleInterop": true,
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
-    "outDir": "dist/server",
-    "rootDir": "app/server/src",
+    "outDir": "dist",
+    "rootDir": "app",
     "types": ["node"]
   },
-  "include": ["app/server/src/**/*.ts"]
+  "include": ["app/server/src/**/*.ts", "app/shared/src/**/*.ts"]
 }

@@ -6,10 +6,10 @@ import path from "node:path";
 const root = process.cwd();
 const port = process.env.PORT || "3100";
 const url = `http://127.0.0.1:${port}`;
-const serverEntry = path.join(root, "dist", "server", "index.js");
+const serverEntry = path.join(root, "dist", "server", "src", "index.js");
 
 if (!fs.existsSync(serverEntry)) {
-  console.error("未找到生产构建文件，请先运行：npm run build");
+  console.error("Build output not found. Please run: npm run build");
   process.exit(1);
 }
 
@@ -25,13 +25,42 @@ function openBrowser(targetUrl) {
   spawn("xdg-open", [targetUrl], { detached: true, stdio: "ignore" }).unref();
 }
 
+async function isServerReady() {
+  try {
+    const response = await fetch(`${url}/api/state`, { signal: AbortSignal.timeout(700) });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function waitUntilReady(timeoutMs = 8000) {
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < timeoutMs) {
+    if (await isServerReady()) return true;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  return false;
+}
+
+if (await isServerReady()) {
+  openBrowser(url);
+  process.exit(0);
+}
+
 const server = spawn(process.execPath, [serverEntry], {
   cwd: root,
   env: { ...process.env, PORT: port },
   stdio: "inherit"
 });
 
-setTimeout(() => openBrowser(url), 900);
+waitUntilReady().then((ready) => {
+  if (ready) {
+    openBrowser(url);
+  } else {
+    console.error(`Server did not become ready at ${url}`);
+  }
+});
 
 function stop() {
   server.kill("SIGINT");

@@ -11,7 +11,7 @@ Node.js >= 20
 npm >= 10
 ```
 
-在另一台设备首次部署：
+在另一台设备首次部署（Windows / macOS 均可）：
 
 ```bash
 git clone https://github.com/aercafa/museum_touch_mechine_tool.git
@@ -60,6 +60,29 @@ Windows PowerShell：
 $env:PORT=3210; npm start
 ```
 
+macOS / Linux：
+
+```bash
+PORT=3210 npm start
+```
+
+## 项目结构
+
+```text
+app/client/          React 工作台界面
+app/server/          Express 本地 API 服务
+app/shared/          前后端共享类型定义
+data/                本地 JSON 数据
+attachments/         附件归档
+backups/             保存前备份
+scripts/             本地启动脚本
+docs/                部署、产品和安全文档
+```
+
+前后端业务类型统一从 `app/shared/src/domain.ts` 转发引用，避免项目、一体机条目、设置和统计字段在长期维护中出现前后端不一致。
+
+统计数据由后端集中处理，前端只消费后端返回的 `stats` 结构进行图表展示。寸数合并、屏幕类型分类、软删除排除、归档数量、设备方式统计等口径都在服务端统一完成。
+
 ## 数据目录
 
 ```text
@@ -80,6 +103,8 @@ data/
 attachments/
 backups/   可选
 ```
+
+GitHub 用来同步程序源码，不建议直接同步真实项目资料和附件。需要跨设备保持最新业务数据时，应升级为数据包导入/导出、局域网共享服务或云数据库方案。
 
 ## 尺寸清单字段
 

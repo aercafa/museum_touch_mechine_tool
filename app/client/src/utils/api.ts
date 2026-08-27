@@ -16,6 +16,8 @@ export const api = {
   state: () => request<AppStatePayload>("/api/state"),
   createProject: (payload: Partial<Project>) =>
     request<Project>("/api/projects", { method: "POST", body: JSON.stringify(payload) }),
+  reorderProjects: (projectIds: string[]) =>
+    request<{ ok: boolean; projectIds: string[] }>("/api/projects/reorder", { method: "POST", body: JSON.stringify({ projectIds }) }),
   updateProject: (projectId: string, payload: Partial<Project> & { allowArchivedEdit?: boolean }) =>
     request<Project>(`/api/projects/${projectId}`, { method: "PATCH", body: JSON.stringify(payload) }),
   archiveProject: (projectId: string) =>

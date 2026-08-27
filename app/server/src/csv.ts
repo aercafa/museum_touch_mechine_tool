@@ -63,6 +63,13 @@ export function allProjectsCsv(database: Database) {
   return projectRows(database.projects);
 }
 
-export function statsCsv(title: string, rows: Array<{ name: string; quantity: number }>) {
-  return `\uFEFF${title},数量\n${rows.map((item) => `${escapeCsv(item.name)},${item.quantity}`).join("\n")}`;
+export function statsCsv(title: string, rows: Array<{ name: string; quantity: number; details?: string }>) {
+  const hasDetails = rows.some((item) => item.details);
+  const header = hasDetails ? `${title},数量,明细` : `${title},数量`;
+  const body = rows.map((item) => {
+    const cells = [escapeCsv(item.name), item.quantity];
+    if (hasDetails) cells.push(escapeCsv(item.details || ""));
+    return cells.join(",");
+  }).join("\n");
+  return `\uFEFF${header}\n${body}`;
 }

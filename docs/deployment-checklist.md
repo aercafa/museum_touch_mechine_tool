@@ -35,12 +35,40 @@ http://127.0.0.1:3100
 $env:PORT=3210; npm run start:open
 ```
 
+macOS / Linux 可用：
+
+```bash
+PORT=3210 npm run start:open
+```
+
 ## 必要环境
 
 - Node.js `>= 20`
 - npm `>= 10`
 - Git
 - 现代浏览器：Chrome、Edge、Safari
+
+仓库包含 `.nvmrc`，使用 nvm 的设备可以执行：
+
+```bash
+nvm use
+```
+
+## 跨平台兼容说明
+
+- 运行时目录基于 `process.cwd()` 创建，不依赖 Windows 的 `F:\` 路径。
+- 目录拼接统一使用 Node `path.join`，可兼容 Windows 的反斜杠和 macOS/Linux 的斜杠。
+- 附件“打开文件位置”按系统区分：Windows 使用 Explorer，macOS 使用 Finder，Linux 使用 `xdg-open`。
+- `npm run start:open` 会根据系统调用默认浏览器打开本地地址。
+- Windows 快捷方式和桌面启动器不是跨平台部署必需项；macOS 拉取源码后使用 npm 命令运行。
+
+## 数据与统计口径
+
+- 前后端业务类型统一由 `app/shared/src/domain.ts` 定义。
+- 后端负责数据处理和统计聚合，前端只负责展示图表和交互筛选。
+- 软删除项目和条目默认不参与统计。
+- 寸数统计由后端合并同寸数数据，显示/触摸等设备方式只作为明细保留。
+- 导出寸数统计 CSV 与统计页保持同一口径。
 
 ## GitHub 不同步的本地数据
 
