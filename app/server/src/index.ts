@@ -1,5 +1,6 @@
 import cors from "cors";
 import express from "express";
+import AdmZip from "adm-zip";
 import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -12,7 +13,14 @@ import { calculateStats } from "./stats.js";
 import {
   ATTACHMENTS_DIR,
   BACKUPS_DIR,
+  DATABASE_PATH,
+  DATA_DIR,
+  SETTINGS_PATH,
+  SIZE_LIBRARY_PATH,
   createProject,
+  defaultDatabase,
+  defaultSettings,
+  defaultSizeLibrary,
   ensureRuntimeFiles,
   readDatabase,
   readSettings,
@@ -22,13 +30,14 @@ import {
   writeSettings,
   writeSizeLibrary
 } from "./storage.js";
-import type { AttachmentFile, DeviceItem, Project, Settings, SizeLibraryItem } from "./types.js";
+import type { AttachmentFile, Database, DeviceItem, Project, Settings, SizeLibrary, SizeLibraryItem } from "./types.js";
 
 const app = express();
 const upload = multer({ dest: path.join(ATTACHMENTS_DIR, "_tmp") });
 const port = Number(process.env.PORT || 3100);
 const now = () => new Date().toISOString();
 const clientDist = path.join(process.cwd(), "dist", "client");
+const transferUpload = multer({ dest: path.join(DATA_DIR, "_tmp") });
 
 app.use(cors());
 app.use(express.json({ limit: "10mb" }));
@@ -42,6 +51,105 @@ function sendCsv(res: express.Response, fileName: string, content: string) {
   res.setHeader("Content-Type", "text/csv; charset=utf-8");
   res.setHeader("Content-Disposition", `attachment; filename="${encodeURIComponent(fileName)}"`);
   res.send(content);
+}
+
+function stamp() {
+  return new Date().toISOString().replace(/[-:]/g, "").replace(/\..+/, "").replace("T", "-");
+}
+
+async function exists(filePath: string) {
+  try {
+    await fs.access(filePath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function createFullPackageZip() {
+  const zip = new AdmZip();
+  zip.addFile("manifest.json", Buffer.from(JSON.stringify({
+    app: "museum-all-in-one-workbench",
+    packageVersion: 1,
+    exportedAt: now()
+  }, null, 2), "utf-8"));
+
+  if (await exists(DATABASE_PATH)) zip.addLocalFile(DATABASE_PATH, "data");
+  if (await exists(SETTINGS_PATH)) zip.addLocalFile(SETTINGS_PATH, "data");
+  if (await exists(SIZE_LIBRARY_PATH)) zip.addLocalFile(SIZE_LIBRARY_PATH, "data");
+  if (await exists(ATTACHMENTS_DIR)) zip.addLocalFolder(ATTACHMENTS_DIR, "attachments");
+
+  return zip;
+}
+
+function safeZipEntryPath(rootDir: string, entryName: string) {
+  const normalizedName = entryName.replace(/\\/g, "/");
+  if (
+    normalizedName.startsWith("/") ||
+    normalizedName.includes("../") ||
+    /^[a-zA-Z]:\//.test(normalizedName)
+  ) {
+    throw Object.assign(new Error("数据包中包含不安全路径，已拒绝导入。"), { status: 400 });
+  }
+  const targetPath = path.resolve(rootDir, normalizedName);
+  const root = path.resolve(rootDir);
+  if (targetPath !== root && !targetPath.startsWith(`${root}${path.sep}`)) {
+    throw Object.assign(new Error("数据包解压路径越界，已拒绝导入。"), { status: 400 });
+  }
+  return targetPath;
+}
+
+function parsePackageJson<T>(zip: AdmZip, entryName: string, fallback: T) {
+  const entry = zip.getEntry(entryName);
+  if (!entry) return fallback;
+  return JSON.parse(entry.getData().toString("utf-8")) as T;
+}
+
+function validateTransferPackage(zip: AdmZip) {
+  const entries = zip.getEntries();
+  const names = new Set(entries.map((entry) => entry.entryName.replace(/\\/g, "/")));
+  if (!names.has("data/database.json")) {
+    throw Object.assign(new Error("数据包缺少 data/database.json，无法导入。"), { status: 400 });
+  }
+
+  for (const entry of entries) {
+    safeZipEntryPath(process.cwd(), entry.entryName);
+  }
+
+  const database = parsePackageJson<Database>(zip, "data/database.json", defaultDatabase());
+  const settings = parsePackageJson<Settings>(zip, "data/settings.json", defaultSettings());
+  const sizeLibrary = parsePackageJson<SizeLibrary>(zip, "data/size-library.json", defaultSizeLibrary());
+  if (!Array.isArray(database.projects)) {
+    throw Object.assign(new Error("database.json 格式不正确：缺少 projects 数组。"), { status: 400 });
+  }
+  if (!Array.isArray(sizeLibrary.items)) {
+    throw Object.assign(new Error("size-library.json 格式不正确：缺少 items 数组。"), { status: 400 });
+  }
+  return { database, settings, sizeLibrary };
+}
+
+function localizeSettings(settings: Settings): Settings {
+  return {
+    ...defaultSettings(),
+    ...settings,
+    dataDirectory: DATA_DIR,
+    attachmentDirectory: ATTACHMENTS_DIR,
+    autoSave: { ...defaultSettings().autoSave, ...settings.autoSave },
+    backup: { ...defaultSettings().backup, ...settings.backup },
+    deleteProtection: { ...defaultSettings().deleteProtection, ...settings.deleteProtection },
+    aiRecognition: { ...defaultSettings().aiRecognition, ...settings.aiRecognition }
+  };
+}
+
+async function writeZipEntries(zip: AdmZip, rootDir: string) {
+  for (const entry of zip.getEntries()) {
+    const normalizedName = entry.entryName.replace(/\\/g, "/");
+    if (entry.isDirectory || normalizedName === "manifest.json") continue;
+    if (!normalizedName.startsWith("data/") && !normalizedName.startsWith("attachments/")) continue;
+    const targetPath = safeZipEntryPath(rootDir, normalizedName);
+    await fs.mkdir(path.dirname(targetPath), { recursive: true });
+    await fs.writeFile(targetPath, entry.getData());
+  }
 }
 
 function findProject(projects: Project[], id: string) {
@@ -851,6 +959,57 @@ app.get(
   asyncRoute(async (_req, res) => {
     const database = await readDatabase();
     sendCsv(res, "全部项目明细.csv", allProjectsCsv(database));
+  })
+);
+
+app.get(
+  "/api/export/full.zip",
+  asyncRoute(async (_req, res) => {
+    const zip = await createFullPackageZip();
+    const buffer = zip.toBuffer();
+    res.setHeader("Content-Type", "application/zip");
+    res.setHeader("Content-Disposition", `attachment; filename="museum-workbench-full-${stamp()}.zip"`);
+    res.send(buffer);
+  })
+);
+
+app.post(
+  "/api/import/full-package",
+  transferUpload.single("file"),
+  asyncRoute(async (req, res) => {
+    if (!req.file) {
+      res.status(400).json({ message: "请上传完整数据包 ZIP 文件" });
+      return;
+    }
+    if (!req.file.originalname.toLowerCase().endsWith(".zip")) {
+      await fs.unlink(req.file.path).catch(() => undefined);
+      res.status(400).json({ message: "请上传 .zip 格式的完整数据包。" });
+      return;
+    }
+
+    const zip = new AdmZip(req.file.path);
+    const { database, settings, sizeLibrary } = validateTransferPackage(zip);
+    const localizedSettings = localizeSettings(settings);
+    const backupZip = await createFullPackageZip();
+    await fs.mkdir(BACKUPS_DIR, { recursive: true });
+    backupZip.writeZip(path.join(BACKUPS_DIR, `full-package-before-import-${stamp()}.zip`));
+
+    await fs.rm(DATA_DIR, { recursive: true, force: true });
+    await fs.rm(ATTACHMENTS_DIR, { recursive: true, force: true });
+    await ensureRuntimeFiles();
+    await writeZipEntries(zip, process.cwd());
+    await writeDatabase(database, false);
+    await writeSettings(localizedSettings);
+    await writeSizeLibrary(sizeLibrary);
+    await fs.unlink(req.file.path).catch(() => undefined);
+
+    res.json({
+      ok: true,
+      importedProjects: database.projects.length,
+      importedItems: database.projects.reduce((sum, project) => sum + project.items.length, 0),
+      importedSizeItems: sizeLibrary.items.length,
+      importedAttachments: zip.getEntries().filter((entry) => !entry.isDirectory && entry.entryName.replace(/\\/g, "/").startsWith("attachments/")).length
+    });
   })
 );
 

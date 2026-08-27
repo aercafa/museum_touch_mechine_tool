@@ -64,6 +64,8 @@ export async function ensureRuntimeFiles() {
   await fs.mkdir(DATA_DIR, { recursive: true });
   await fs.mkdir(EXPORTS_DIR, { recursive: true });
   await fs.mkdir(ATTACHMENTS_DIR, { recursive: true });
+  await fs.mkdir(path.join(DATA_DIR, "_tmp"), { recursive: true });
+  await fs.mkdir(path.join(ATTACHMENTS_DIR, "_tmp"), { recursive: true });
   await fs.mkdir(BACKUPS_DIR, { recursive: true });
   await ensureJson(DATABASE_PATH, defaultDatabase());
   await ensureJson(SETTINGS_PATH, defaultSettings());

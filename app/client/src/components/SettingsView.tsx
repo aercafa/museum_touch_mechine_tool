@@ -7,6 +7,7 @@ export function SettingsView({ settings, sizeItems }: { settings: Settings; size
   const queryClient = useQueryClient();
   const [form, setForm] = useState(settings);
   const [importFile, setImportFile] = useState<File | null>(null);
+  const [fullPackageFile, setFullPackageFile] = useState<File | null>(null);
   const [editableSizes, setEditableSizes] = useState(sizeItems);
   const save = useMutation({
     mutationFn: api.updateSettings,
@@ -22,6 +23,10 @@ export function SettingsView({ settings, sizeItems }: { settings: Settings; size
   });
   const testAi = useMutation({
     mutationFn: api.testAi
+  });
+  const importFullPackage = useMutation({
+    mutationFn: (file: File) => api.importFullPackage(file),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["app-state"] })
   });
 
   const listValue = (items: string[]) => items.join("\n");
@@ -215,6 +220,35 @@ export function SettingsView({ settings, sizeItems }: { settings: Settings; size
 
       <section className="settings-section">
         <h2>导出</h2>
+        <div className="help-card">
+          <strong>完整数据包用于迁移和恢复</strong>
+          <p>CSV 只适合人工查看和表格留档；完整数据包 ZIP 会包含项目数据库、尺寸库、设置和附件归档。</p>
+          <p>新电脑部署后导入 ZIP，项目档案、可编辑条目、附件缩略图和统计图会自动恢复。</p>
+        </div>
+        <div className="export-row">
+          <a href={exportUrl("/api/export/full.zip")}>导出完整数据包 ZIP</a>
+        </div>
+        <div className="file-row">
+          <input type="file" accept=".zip" onChange={(event) => setFullPackageFile(event.target.files?.[0] || null)} />
+          <button
+            disabled={!fullPackageFile || importFullPackage.isPending}
+            onClick={() => {
+              if (!fullPackageFile) return;
+              if (confirm("导入完整数据包会替换当前本机数据。系统会先自动备份当前数据，确认继续？")) {
+                importFullPackage.mutate(fullPackageFile);
+              }
+            }}
+          >
+            {importFullPackage.isPending ? "导入中..." : "导入完整数据包"}
+          </button>
+        </div>
+        {importFullPackage.data && (
+          <div className="inline-success">
+            导入完成：{importFullPackage.data.importedProjects} 个项目、{importFullPackage.data.importedItems} 条一体机配置、{importFullPackage.data.importedSizeItems} 条尺寸、{importFullPackage.data.importedAttachments} 个附件。
+          </div>
+        )}
+        {importFullPackage.error && <div className="inline-error">{importFullPackage.error.message}</div>}
+        <h3>CSV 表格导出</h3>
         <div className="export-row">
           <a href={exportUrl("/api/export/all.csv")}>导出全部项目明细 CSV</a>
           <a href={exportUrl("/api/export/by-inch.csv")}>导出寸数统计 CSV</a>

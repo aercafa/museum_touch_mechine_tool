@@ -63,6 +63,17 @@ export const api = {
       }>;
     }>("/api/size-library/import", { method: "POST", body: form });
   },
+  importFullPackage: (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return request<{
+      ok: boolean;
+      importedProjects: number;
+      importedItems: number;
+      importedSizeItems: number;
+      importedAttachments: number;
+    }>("/api/import/full-package", { method: "POST", body: form });
+  },
   uploadAttachment: (projectId: string, itemId: string, kind: "render" | "orthographic", file: File) => {
     const form = new FormData();
     form.append("file", file);
