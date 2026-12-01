@@ -11,7 +11,8 @@ export function EmptyState({ title, description }: { title: string; description:
 export function ErrorState({ error, onRetry }: { error: Error; onRetry: () => void }) {
   return (
     <div className="error-state">
-      <h3>出现问题</h3>
+      <h3>服务器暂时离线或连接异常</h3>
+      <p>请确认主机已开机、工作台服务及跨网络连接正常。恢复后点击重试。</p>
       <p>{error.message}</p>
       <button className="primary-button" onClick={onRetry}>重试</button>
     </div>

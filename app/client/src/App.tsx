@@ -42,7 +42,7 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [clearToast, toast]);
 
-  if (error) {
+  if (error && !data) {
     return <ErrorState error={error} onRetry={() => refetch()} />;
   }
 
@@ -77,6 +77,7 @@ export function App() {
       </aside>
 
       <main className="main-area">
+        {error && <div className="server-offline" role="alert">服务器暂时离线或不可达。请确认主机已开机、服务及 Tailscale 已连接；本机未提交的输入会保留，恢复后自动重试。<button onClick={() => refetch()}>重新连接</button></div>}
         <nav className="topbar">
           <button className={view === "project" ? "active" : ""} onClick={() => setView("project")}>项目档案</button>
           <button className={view === "stats" ? "active" : ""} onClick={() => setView("stats")}>统计信息</button>
@@ -84,9 +85,9 @@ export function App() {
         </nav>
 
         {view === "stats" && <StatsView stats={data.stats} />}
-        {view === "settings" && <SettingsView settings={data.settings} sizeItems={data.sizeLibrary.items} />}
+        {view === "settings" && <SettingsView settings={data.settings} sizeItems={data.sizeLibrary.items} sizeVersion={data.sizeLibrary.version} />}
         {view === "project" && selectedProject && (
-          <ProjectView project={selectedProject} settings={data.settings} sizeItems={data.sizeLibrary.items} />
+          <ProjectView key={selectedProject.id} project={selectedProject} settings={data.settings} sizeItems={data.sizeLibrary.items} />
         )}
         {view === "project" && !selectedProject && (
           <div className="view-shell">

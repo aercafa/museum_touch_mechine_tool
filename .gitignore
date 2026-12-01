@@ -10,3 +10,4 @@ backups/
 !.env.example
 .DS_Store
 *.lnk
+deploy/local-host.json

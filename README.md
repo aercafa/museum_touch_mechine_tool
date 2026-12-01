@@ -2,7 +2,29 @@
 
 本项目是本地运行的 MVP 工作台，用于统计博物馆项目中的一体机设备信息。
 
-## 启动
+## 项目接续
+
+先读 [HANDOFF.md](HANDOFF.md)：包含 2026-12-01 核对的前端、后端、JSON 数据存储、部署与迁移方案、数据快照及历史文档和实现之间的差异。
+
+## Docker 与跨网络共享
+
+一台 Windows/Mac 主机保存数据，其他电脑通过同一个地址访问。详见 [Docker 部署说明](docs/docker-deployment.md) 和 [方案决策记录](docs/shared-host-design.md)。
+
+```bash
+git clone --branch codex/docker-shared-host https://github.com/aercafa/museum_touch_mechine_tool.git
+cd museum_touch_mechine_tool
+docker compose up -d --build
+```
+
+本机入口 `http://127.0.0.1:3100`。数据、附件和备份持久保存在 Docker 卷；更新容器不清空业务数据。跨网络首选 Tailscale Serve，仅允许获准设备访问；Windows 主机登录 Tailscale 后运行 `scripts/enable-remote-access.ps1`。有公网域名时可选 Caddy HTTPS 与全站口令保护。
+
+项目、有效设备配置、设置及尺寸库编辑会自动保存到主机。页面每 3 秒获取最新进度，旧版本修改会提示冲突；主机离线时显示提示并保留本机输入。关闭页面会尝试补存，保存成功以“已与主机同步”为准。
+
+原有数据用完整 ZIP 数据包导入一次，之后各电脑共同使用主机数据；不需要反复传 ZIP 或把真实数据上传 GitHub。
+
+## 本地 Node 模式（独立数据）
+
+以下方式用于独立本地运行与开发。已迁入 Docker 的主机请使用 Docker 启动器，实时业务数据在 Docker 卷中，旧项目根目录的数据是迁移前保留副本。
 
 环境要求：
 

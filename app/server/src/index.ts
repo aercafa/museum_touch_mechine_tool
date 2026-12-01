@@ -1,4 +1,3 @@
-import cors from "cors";
 import express from "express";
 import AdmZip from "adm-zip";
 import { spawn } from "node:child_process";
@@ -10,11 +9,13 @@ import readXlsxFile from "read-excel-file/node";
 import { nanoid } from "nanoid";
 import { allProjectsCsv, projectRows, statsCsv } from "./csv.js";
 import { calculateStats } from "./stats.js";
+import { assertVersion, exclusive } from "./concurrency.js";
 import {
   ATTACHMENTS_DIR,
   BACKUPS_DIR,
   DATABASE_PATH,
   DATA_DIR,
+  ROOT_DIR,
   SETTINGS_PATH,
   SIZE_LIBRARY_PATH,
   createProject,
@@ -33,18 +34,35 @@ import {
 import type { AttachmentFile, Database, DeviceItem, Project, Settings, SizeLibrary, SizeLibraryItem } from "./types.js";
 
 const app = express();
-const upload = multer({ dest: path.join(ATTACHMENTS_DIR, "_tmp") });
+const upload = multer({ dest: path.join(os.tmpdir(), "museum-workbench-uploads"), limits: { fileSize: 50 * 1024 * 1024 } });
 const port = Number(process.env.PORT || 3100);
 const now = () => new Date().toISOString();
 const clientDist = path.join(process.cwd(), "dist", "client");
-const transferUpload = multer({ dest: path.join(DATA_DIR, "_tmp") });
+const transferUpload = multer({ dest: path.join(os.tmpdir(), "museum-workbench-packages"), limits: { fileSize: 512 * 1024 * 1024 } });
+const host = process.env.HOST || "127.0.0.1";
 
-app.use(cors());
+app.disable("x-powered-by");
+app.use((req, res, next) => {
+  res.setHeader("Cache-Control", "no-store");
+  if (!["GET", "HEAD", "OPTIONS"].includes(req.method)) {
+    const origin = req.get("origin");
+    let accepted = !origin;
+    try {
+      accepted = accepted || Boolean(origin && (new URL(origin).host === req.get("host") || (process.env.WORKBENCH_ALLOWED_ORIGINS || "").split(",").map((value) => value.trim()).includes(origin)));
+    } catch { /* Malformed origins are rejected. */ }
+    if (!accepted) {
+      res.status(403).json({ message: "不接受来自其他网站的写入请求。" });
+      return;
+    }
+  }
+  next();
+});
+app.get("/api/health", (_req, res) => { res.json({ ok: true }); });
 app.use(express.json({ limit: "10mb" }));
 app.use("/attachments", express.static(ATTACHMENTS_DIR));
 
 function asyncRoute(handler: express.RequestHandler): express.RequestHandler {
-  return (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next);
+  return (req, res, next) => { void exclusive(async () => handler(req, res, next)).catch(next); };
 }
 
 function sendCsv(res: express.Response, fileName: string, content: string) {
@@ -113,7 +131,7 @@ function validateTransferPackage(zip: AdmZip) {
   }
 
   for (const entry of entries) {
-    safeZipEntryPath(process.cwd(), entry.entryName);
+    safeZipEntryPath(ROOT_DIR, entry.entryName);
   }
 
   const database = parsePackageJson<Database>(zip, "data/database.json", defaultDatabase());
@@ -227,7 +245,7 @@ function attachmentRelativeDir(project: Project, item: DeviceItem, type: "render
 function createItem(input: Partial<DeviceItem>): DeviceItem {
   const date = now();
   return {
-    id: nanoid(),
+    id: input.id || nanoid(),
     inch: String(input.inch || ""),
     screenType: String(input.screenType || ""),
     quantity: Math.max(1, Number(input.quantity || 1)),
@@ -646,6 +664,8 @@ app.patch(
       res.status(409).json({ message: "项目已归档，请先确认编辑归档内容。" });
       return;
     }
+    assertVersion(req.body.expectedVersion, project.metadataVersion || 1);
+    project.metadataVersion = (project.metadataVersion || 1) + 1;
     project.name = String(req.body.name ?? project.name).trim() || project.name;
     project.phase = String(req.body.phase ?? project.phase);
     project.note = String(req.body.note ?? project.note);
@@ -690,6 +710,18 @@ app.post(
       res.status(409).json({ message: "项目已归档，请先确认编辑归档内容。" });
       return;
     }
+    if (req.body.id && !/^[a-zA-Z0-9_-]{8,80}$/.test(req.body.id)) {
+      throw Object.assign(new Error("条目 ID 无效"), { status: 400 });
+    }
+    const existing = req.body.id && project.items.find((item) => item.id === req.body.id);
+    if (existing) {
+      const proposed = createItem(req.body);
+      const fields: Array<keyof DeviceItem> = ["inch", "screenType", "quantity", "deviceMode", "interactionPurpose", "installation", "supplier", "model", "dimensions", "materialAndPalette", "extraNote"];
+      if (existing.deleted || fields.some((key) => JSON.stringify(existing[key]) !== JSON.stringify(proposed[key]))) {
+        throw Object.assign(new Error("此条目已在主机创建且内容有变化，请载入主机版本核对。本机输入已保留。"), { status: 409 });
+      }
+      res.json(existing); return;
+    }
     const item = createItem(req.body);
     project.items.unshift(item);
     touchProject(project);
@@ -712,6 +744,8 @@ app.patch(
       res.status(404).json({ message: "一体机条目不存在" });
       return;
     }
+    if (item.deleted) throw Object.assign(new Error("此条目已删除，请重新载入。"), { status: 409 });
+    assertVersion(req.body.expectedVersion, item.version);
     patchItem(item, req.body);
     touchProject(project);
     await writeDatabase(database);
@@ -724,6 +758,7 @@ app.post(
   asyncRoute(async (req, res) => {
     const database = await readDatabase();
     const project = findProject(database.projects, param(req.params.id));
+    if (project.archived && !req.body.allowArchivedEdit) throw Object.assign(new Error("项目已归档，请先开启归档编辑。"), { status: 409 });
     const source = project.items.find((candidate) => candidate.id === param(req.params.itemId));
     if (!source) {
       res.status(404).json({ message: "一体机条目不存在" });
@@ -751,6 +786,7 @@ app.post(
       res.status(404).json({ message: "一体机条目不存在" });
       return;
     }
+    if (project.archived && !req.body.allowArchivedEdit) throw Object.assign(new Error("项目已归档，请先开启归档编辑。"), { status: 409 });
     item.deleted = true;
     patchItem(item, {});
     touchProject(project);
@@ -781,7 +817,7 @@ app.post(
     }
 
     await writeSizeLibrary({
-      version: 1,
+      version: (await readSizeLibrary()).version + 1,
       items,
       importedAt: now(),
       sourceFileName: req.file.originalname
@@ -801,6 +837,7 @@ app.patch(
   "/api/size-library/items",
   asyncRoute(async (req, res) => {
     const current = await readSizeLibrary();
+    assertVersion(req.body.expectedVersion, current.version);
     const items = (Array.isArray(req.body.items) ? req.body.items : [])
       .map((item: Partial<SizeLibraryItem>) => ({
         id: item.id || nanoid(),
@@ -814,10 +851,11 @@ app.patch(
       .filter((item: SizeLibraryItem) => item.inch && item.screenType);
     await writeSizeLibrary({
       ...current,
+      version: current.version + 1,
       items,
       importedAt: current.importedAt || now()
     });
-    res.json({ saved: items.length });
+    res.json({ saved: items.length, version: current.version + 1 });
   })
 );
 
@@ -862,7 +900,12 @@ async function storeAttachment(req: express.Request, res: express.Response, type
     return;
   }
 
-  const extension = path.extname(req.file.originalname);
+  if (project.archived && req.body.allowArchivedEdit !== "true") throw Object.assign(new Error("项目已归档，请先开启归档编辑。"), { status: 409 });
+  const extension = path.extname(req.file.originalname).toLowerCase();
+  if (![".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".avif"].includes(extension)) {
+    await fs.unlink(req.file.path).catch(() => undefined);
+    throw Object.assign(new Error("附件请使用 PNG/JPEG/WebP/GIF/BMP/AVIF 图片。"), { status: 400 });
+  }
   const storedName = `${nanoid()}${extension}`;
   const relativeDir = attachmentRelativeDir(project, item, type);
   const absoluteDir = path.join(ATTACHMENTS_DIR, relativeDir);
@@ -918,6 +961,7 @@ app.post(
     }
 
     const absolutePath = attachmentPath(found.file);
+    if (project.archived && !req.body.allowArchivedEdit) throw Object.assign(new Error("项目已归档，请先开启归档编辑。"), { status: 409 });
     if (found.kind === "render") {
       item.attachments.renders.splice(found.renderIndex, 1);
     } else {
@@ -949,6 +993,7 @@ app.post(
 
     const absolutePath = attachmentPath(found.file);
     await fs.access(absolutePath);
+    if (process.env.WORKBENCH_SHARED === "true") throw Object.assign(new Error("共享服务请在浏览器打开或下载附件。"), { status: 400 });
     revealInFileManager(absolutePath);
     res.json({ ok: true, path: absolutePath });
   })
@@ -997,7 +1042,7 @@ app.post(
     await fs.rm(DATA_DIR, { recursive: true, force: true });
     await fs.rm(ATTACHMENTS_DIR, { recursive: true, force: true });
     await ensureRuntimeFiles();
-    await writeZipEntries(zip, process.cwd());
+    await writeZipEntries(zip, ROOT_DIR);
     await writeDatabase(database, false);
     await writeSettings(localizedSettings);
     await writeSizeLibrary(sizeLibrary);
@@ -1042,9 +1087,14 @@ app.patch(
   "/api/settings",
   asyncRoute(async (req, res) => {
     const current = await readSettings();
+    assertVersion(req.body.expectedVersion, current.version);
+    const { expectedVersion: _expectedVersion, ...patch } = req.body;
     const next: Settings = {
       ...current,
-      ...req.body,
+      ...patch,
+      version: current.version + 1,
+      dataDirectory: DATA_DIR,
+      attachmentDirectory: ATTACHMENTS_DIR,
       autoSave: { ...current.autoSave, ...req.body.autoSave },
       backup: { ...current.backup, ...req.body.backup },
       deleteProtection: { ...current.deleteProtection, ...req.body.deleteProtection },
@@ -1079,6 +1129,10 @@ app.use((error: Error & { status?: number }, _req: express.Request, res: express
 });
 
 await ensureRuntimeFiles();
-app.listen(port, "127.0.0.1", () => {
-  console.log(`Local API running at http://127.0.0.1:${port}`);
+const server = app.listen(port, host, () => {
+  console.log(`API running at http://${host}:${port}`);
 });
+
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.once(signal, () => { server.close(() => process.exit(0)); });
+}

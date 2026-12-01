@@ -3,7 +3,7 @@ import path from "node:path";
 import { nanoid } from "nanoid";
 import type { Database, Project, Settings, SizeLibrary } from "./types.js";
 
-export const ROOT_DIR = process.cwd();
+export const ROOT_DIR = path.resolve(process.env.WORKBENCH_DATA_ROOT || process.cwd());
 export const DATA_DIR = path.join(ROOT_DIR, "data");
 export const EXPORTS_DIR = path.join(DATA_DIR, "exports");
 export const ATTACHMENTS_DIR = path.join(ROOT_DIR, "attachments");
@@ -13,6 +13,22 @@ export const SETTINGS_PATH = path.join(DATA_DIR, "settings.json");
 export const SIZE_LIBRARY_PATH = path.join(DATA_DIR, "size-library.json");
 
 const now = () => new Date().toISOString();
+
+async function atomicJson(filePath: string, value: unknown) {
+  const temporary = `${filePath}.${nanoid()}.tmp`;
+  try {
+    const file = await fs.open(temporary, "wx");
+    try {
+      await file.writeFile(JSON.stringify(value, null, 2), "utf-8");
+      await file.sync();
+    } finally {
+      await file.close();
+    }
+    await fs.rename(temporary, filePath);
+  } finally {
+    await fs.unlink(temporary).catch(() => undefined);
+  }
+}
 
 export function defaultDatabase(): Database {
   return {
@@ -75,8 +91,9 @@ export async function ensureRuntimeFiles() {
 async function ensureJson(filePath: string, value: unknown) {
   try {
     await fs.access(filePath);
-  } catch {
-    await fs.writeFile(filePath, JSON.stringify(value, null, 2), "utf-8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    await atomicJson(filePath, value);
   }
 }
 
@@ -84,8 +101,9 @@ export async function readJson<T>(filePath: string, fallback: T): Promise<T> {
   try {
     const raw = await fs.readFile(filePath, "utf-8");
     return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return fallback;
+    throw error;
   }
 }
 
@@ -114,25 +132,25 @@ export async function readSizeLibrary() {
 }
 
 export async function writeSettings(settings: Settings) {
-  await fs.writeFile(SETTINGS_PATH, JSON.stringify(settings, null, 2), "utf-8");
+  await atomicJson(SETTINGS_PATH, settings);
 }
 
 export async function writeSizeLibrary(sizeLibrary: SizeLibrary) {
-  await fs.writeFile(SIZE_LIBRARY_PATH, JSON.stringify(sizeLibrary, null, 2), "utf-8");
+  await atomicJson(SIZE_LIBRARY_PATH, sizeLibrary);
 }
 
 export async function writeDatabase(database: Database, shouldBackup = true) {
   if (shouldBackup) {
     await backupDatabase();
   }
-  await fs.writeFile(DATABASE_PATH, JSON.stringify(database, null, 2), "utf-8");
+  await atomicJson(DATABASE_PATH, database);
   await pruneBackups();
 }
 
 export async function backupDatabase() {
   try {
     await fs.access(DATABASE_PATH);
-    const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\..+/, "").replace("T", "-");
+    const stamp = `${new Date().toISOString().replace(/[-:.]/g, "").replace("T", "-").replace("Z", "")}-${nanoid(6)}`;
     await fs.copyFile(DATABASE_PATH, path.join(BACKUPS_DIR, `database-${stamp}.json`));
   } catch {
     // First save has no previous database; nothing to back up.

@@ -50,6 +50,7 @@ export interface Project {
   archived: boolean;
   deleted: boolean;
   version: number;
+  metadataVersion?: number;
   createdAt: string;
   updatedAt: string;
   items: DeviceItem[];

@@ -1,0 +1,6 @@
+{$WORKBENCH_DOMAIN} {
+    basic_auth {
+        {$WORKBENCH_AUTH_USER} {$WORKBENCH_AUTH_HASH}
+    }
+    reverse_proxy workbench:3100
+}

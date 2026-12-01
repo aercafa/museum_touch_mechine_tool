@@ -1,0 +1,17 @@
+name: museum-workbench
+services:
+  workbench:
+    build: .
+    image: museum-workbench:local
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    environment:
+      WORKBENCH_ALLOWED_ORIGINS: ${WORKBENCH_ALLOWED_ORIGINS:-}
+    ports:
+      - "127.0.0.1:${WORKBENCH_PORT:-3100}:3100"
+    volumes:
+      - workbench-data:/var/lib/museum
+volumes:
+  workbench-data:
+    name: ${WORKBENCH_VOLUME:-museum-workbench-data}
