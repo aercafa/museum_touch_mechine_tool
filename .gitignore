@@ -8,5 +8,7 @@ backups/
 .env
 .env.*
 !.env.example
+!.env.viewer.example
 .DS_Store
 *.lnk
+deploy/local-host.json

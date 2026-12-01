@@ -21,15 +21,6 @@ export function useDraft<T>(key: string, value: T, enabled = true) {
     return () => window.clearTimeout(timer);
   }, [enabled, key, value]);
 
-  useEffect(() => {
-    if (!enabled) return;
-    const handler = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", handler);
-    return () => window.removeEventListener("beforeunload", handler);
-  }, [enabled]);
 
   return {
     hasRestorableDraft,

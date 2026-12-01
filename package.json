@@ -14,7 +14,8 @@
     "build": "tsc -p tsconfig.server.json && tsc -p app/client/tsconfig.json && vite build app/client",
     "start": "node dist/server/src/index.js",
     "start:open": "node scripts/start-local.mjs",
-    "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p app/client/tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p app/client/tsconfig.json --noEmit",
+    "test": "npm run build && tsx --test tests/*.test.ts"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.62.8",

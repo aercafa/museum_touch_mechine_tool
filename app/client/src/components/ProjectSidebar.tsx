@@ -35,7 +35,7 @@ export function ProjectSidebar({
   const [dragOverProjectId, setDragOverProjectId] = useState<string | null>(null);
   const updatePhase = useMutation({
     mutationFn: ({ project, phase }: { project: Project; phase: string }) =>
-      api.updateProject(project.id, { phase, allowArchivedEdit: project.archived }),
+      api.updateProject(project.id, { phase, expectedVersion: project.metadataVersion || 1, allowArchivedEdit: project.archived }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["app-state"] })
   });
   const reorderProjects = useMutation({

@@ -2,7 +2,12 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), {
+    name: "offline-shell-assets",
+    generateBundle(_options, bundle) {
+      this.emitFile({ type: "asset", fileName: "shell-assets.json", source: JSON.stringify(Object.keys(bundle).filter((name) => name.startsWith("assets/") && /\.(js|css)$/.test(name))) });
+    }
+  }],
   server: {
     port: 5173,
     proxy: {

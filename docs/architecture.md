@@ -1,5 +1,14 @@
 # 架构说明
 
+## 当前主机与展示架构（2026-12-01）
+
+- `/` 是以项目资料和设计图片为核心的展示/汇报界面；`/edit` 是原维护界面。
+- 主机以同一业务卷保存项目、附件、尺寸库和设置。`GET /api/presentation/state` 返回过滤软删除后的项目和统计、主机标识、修订号、接收时间，不返回设置及密钥。
+- `GET /api/presentation/events` 通过 SSE 通知写入成功后的变化；客户端获取新快照，定时查询负责断线校准。编辑表单继续使用版本冲突保护。
+- 配置 `WORKBENCH_UPSTREAM_URL` 时进程只启动观看网关，不初始化本地业务存储。网关只转发展示数据、SSE 和附件，拒绝其他 API 与写入操作。主机离线返回 503，不使用空库回退。
+- `compose.yaml` 用于主机；`compose.viewer.yaml` 必须单独用于观看端。Mac localhost 是 Mac 自己，只有观看网关明确连接主机后才能用本地端口浏览同一份实时资料。
+- `compose.tailscale.yaml` 提供容器内 userspace 入口；用户授权后在私有 tailnet 中提供 HTTPS，不开放 Funnel。详细操作见 [部署指南](docker-deployment.md)。
+
 ## 模块边界
 
 ```text

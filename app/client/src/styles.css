@@ -1130,3 +1130,10 @@ dd {
     background-position: -200% 0;
   }
 }
+
+.server-offline { padding: 14px 20px; background: #fff3cd; color: #654c00; border-bottom: 1px solid #e6cf82; }
+.server-offline button { margin-left: 12px; }
+.sync-status { margin: 10px 0; font-size: 13px; color: #526477; }
+.sync-saved { color: #19704b; }
+.sync-error, .sync-conflict { padding: 12px; background: #fff3cd; color: #654c00; border-radius: 8px; }
+.sync-status textarea { display: block; width: 100%; min-height: 140px; margin: 8px 0; font-family: monospace; }

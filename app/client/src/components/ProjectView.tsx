@@ -1,6 +1,9 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent } from "react";
+import { nanoid } from "nanoid";
+import { useSyncedForm } from "../hooks/useSyncedForm";
+import { SyncStatus } from "./SyncStatus";
 import { useDraft } from "../hooks/useDraft";
 import type { AttachmentFile, DeviceItem, Project, Settings, SizeLibraryItem } from "../types/domain";
 import { api, exportUrl } from "../utils/api";
@@ -60,52 +63,80 @@ export function ProjectView({
   sizeItems: SizeLibraryItem[];
 }) {
   const queryClient = useQueryClient();
-  const [projectForm, setProjectForm] = useState({ name: project.name, phase: project.phase, note: project.note });
   const [allowArchivedEdit, setAllowArchivedEdit] = useState(false);
-  const [itemForm, setItemForm] = useState<Partial<DeviceItem>>(blankItem);
   const [customInch, setCustomInch] = useState("");
   const [customScreenType, setCustomScreenType] = useState("");
   const [customDeviceMode, setCustomDeviceMode] = useState("");
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [isItemFormOpen, setIsItemFormOpen] = useState(false);
   const itemFormRef = useRef<HTMLElement | null>(null);
-  const baselineProject = useMemo(() => ({
-    name: project.name,
-    phase: project.phase,
-    note: project.note
-  }), [project.name, project.phase, project.note]);
+  const itemIdRef = useRef(nanoid());
+  const isArchivedLocked = project.archived && !allowArchivedEdit;
+  const invalidate = () => { void queryClient.invalidateQueries({ queryKey: ["app-state"] }); };
+  const projectSync = useSyncedForm({
+    value: { name: project.name, phase: project.phase, note: project.note },
+    version: project.metadataVersion || 1,
+    enabled: !isArchivedLocked,
+    isValid: (value) => Boolean(value.name.trim()),
+    delay: Math.max(1, Number(settings.autoSave.intervalSeconds) || 1) * 1000,
+    save: async (value, expectedVersion) => {
+      const result = await api.updateProject(project.id, { ...value, expectedVersion, allowArchivedEdit });
+      return result.metadataVersion || 1;
+    },
+    onSaved: () => { invalidate(); void projectDraft.clearDraft(); }
+  });
+  const projectForm = projectSync.value;
+  const setProjectForm = projectSync.setValue;
+  const projectDraft = useDraft('project-metadata-' + project.id, { value: projectForm, version: projectSync.session.getVersion() }, projectSync.dirty);
+  const baselineProject = { name: project.name, phase: project.phase, note: project.note };
   const changedProjectFields = (Object.keys(projectFieldLabels) as Array<keyof typeof projectFieldLabels>)
     .filter((field) => projectForm[field] !== baselineProject[field]);
-  const hasProjectChanges = changedProjectFields.length > 0;
+  const hasProjectChanges = projectSync.dirty;
   const activeItems = project.items.filter((item) => !item.deleted);
   const total = activeItems.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
-  const draft = useDraft(`project-item-${project.id}`, itemForm, Boolean(project.id));
-
-  const saveProject = useMutation({
-    mutationFn: () => api.updateProject(project.id, { ...projectForm, allowArchivedEdit }),
-    onSuccess: (updatedProject) => {
-      setProjectForm({ name: updatedProject.name, phase: updatedProject.phase, note: updatedProject.note });
-      queryClient.invalidateQueries({ queryKey: ["app-state"] });
-    }
+  const remoteItem = project.items.find((item) => item.id === (editingItemId || itemIdRef.current));
+  const itemSync = useSyncedForm<Partial<DeviceItem>>({
+    value: remoteItem ? itemToForm(remoteItem) : blankItem,
+    version: remoteItem?.version || 0,
+    enabled: !isArchivedLocked,
+    isValid: (value) => Boolean(value.inch?.trim() && value.screenType?.trim()),
+    delay: Math.max(1, Number(settings.autoSave.intervalSeconds) || 1) * 1000,
+    save: async (value, expectedVersion) => {
+      const result = expectedVersion
+        ? await api.updateItem(project.id, itemIdRef.current, { ...value, expectedVersion, allowArchivedEdit })
+        : await api.createItem(project.id, { ...value, id: itemIdRef.current, allowArchivedEdit });
+      return result.version;
+    },
+    onSaved: () => { invalidate(); void draft.clearDraft(); }
   });
+  const itemForm = itemSync.value;
+  const setItemForm = itemSync.setValue;
+  const draft = useDraft('project-item-' + project.id, {
+    value: itemForm, targetId: itemIdRef.current, version: itemSync.session.getVersion()
+  }, itemSync.dirty);
   const archiveProject = useMutation({
     mutationFn: () => api.archiveProject(project.id),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["app-state"] })
   });
-  const saveItem = useMutation({
-    mutationFn: () => editingItemId
-      ? api.updateItem(project.id, editingItemId, { ...itemForm, allowArchivedEdit })
-      : api.createItem(project.id, { ...itemForm, allowArchivedEdit }),
-    onSuccess: async () => {
-      setItemForm(blankItem);
-      setCustomInch("");
-      setCustomScreenType("");
-      setCustomDeviceMode("");
+  async function finishItem() {
+    try {
+      await itemSync.flush();
+      itemIdRef.current = nanoid();
       setEditingItemId(null);
+      itemSync.session.reload(blankItem, 0);
+      setCustomInch(""); setCustomScreenType(""); setCustomDeviceMode("");
+      setIsItemFormOpen(false);
       await draft.clearDraft();
-      queryClient.invalidateQueries({ queryKey: ["app-state"] });
+    } catch { /* Keep the editor open on failure or conflict. */ }
+  }
+
+  async function prepareEditor() {
+    if (!itemSync.dirty) return true;
+    if (itemForm.inch?.trim() && itemForm.screenType?.trim()) {
+      try { await itemSync.flush(); return true; } catch { return false; }
     }
-  });
+    return window.confirm("当前条目的必填项尚未完成。确认放弃本次条目输入？");
+  }
 
   const inchOptions = useMemo(() => Array.from(new Set(sizeItems.map((item) => item.inch))).filter(Boolean), [sizeItems]);
 
@@ -131,82 +162,79 @@ export function ProjectView({
     setItemForm(applySize({ ...itemForm, ...next }, Object.prototype.hasOwnProperty.call(next, "inch")));
   }
 
-  function copyItemToForm(item: DeviceItem) {
+  async function copyItemToForm(item: DeviceItem) {
+    if (!await prepareEditor()) return;
+    itemIdRef.current = nanoid();
     setEditingItemId(null);
-    setIsItemFormOpen(true);
+    itemSync.session.reload(blankItem, 0);
     setItemForm(itemToForm(item));
-    setCustomInch("");
-    setCustomScreenType("");
-    setCustomDeviceMode("");
+    setIsItemFormOpen(true);
     window.setTimeout(() => itemFormRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
   }
 
-  function editItem(item: DeviceItem) {
+  async function editItem(item: DeviceItem) {
+    if (!await prepareEditor()) return;
+    itemIdRef.current = item.id;
     setEditingItemId(item.id);
+    itemSync.session.reload(itemToForm(item), item.version);
     setIsItemFormOpen(true);
-    setItemForm(itemToForm(item));
-    setCustomInch("");
-    setCustomScreenType("");
-    setCustomDeviceMode("");
+    setCustomInch(""); setCustomScreenType(""); setCustomDeviceMode("");
     window.setTimeout(() => itemFormRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
   }
 
-  function cancelItemEdit() {
+  async function cancelItemEdit() {
+    if (!await prepareEditor()) return;
+    itemIdRef.current = nanoid();
     setEditingItemId(null);
-    setItemForm(blankItem);
-    setCustomInch("");
-    setCustomScreenType("");
-    setCustomDeviceMode("");
+    itemSync.session.reload(blankItem, 0);
+    setIsItemFormOpen(false);
   }
 
-  function openNewItemForm() {
+  async function openNewItemForm() {
+    if (!await prepareEditor()) return;
+    itemIdRef.current = nanoid();
     setEditingItemId(null);
+    itemSync.session.reload(blankItem, 0);
     setIsItemFormOpen(true);
     window.setTimeout(() => itemFormRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
   }
 
   async function restoreDraft() {
     const restored = await draft.restoreDraft();
-    if (restored) setItemForm(restored);
+    if (!restored) return;
+    if (!("value" in restored) || !restored.targetId) { window.alert("此草稿来自旧版，请先保留其内容后手动补录。"); return; }
+    itemIdRef.current = restored.targetId;
+    setEditingItemId(project.items.some((item) => item.id === restored.targetId) ? restored.targetId : null);
+    itemSync.session.reload(blankItem, restored.version);
+    setItemForm(restored.value);
+    setIsItemFormOpen(true);
   }
 
-  const isArchivedLocked = project.archived && !allowArchivedEdit;
+  async function restoreProjectDraft() {
+    const restored = await projectDraft.restoreDraft();
+    if (!restored) return;
+    projectSync.session.reload({ name: "", phase: "", note: "" }, restored.version);
+    setProjectForm(restored.value);
+  }
+
+  function reloadProject() {
+    if (window.confirm("请先保留本机输入。确认用主机版本替换当前编辑内容？")) {
+      projectSync.session.reload({ name: project.name, phase: project.phase, note: project.note }, project.metadataVersion || 1);
+    }
+  }
+  function reloadItem() {
+    if (window.confirm("请先保留本机输入。确认用主机版本替换当前编辑内容？")) {
+      itemSync.session.reload(remoteItem ? itemToForm(remoteItem) : blankItem, remoteItem?.version || 0);
+    }
+  }
 
   function changedClass(field: keyof typeof projectFieldLabels) {
     return changedProjectFields.includes(field) ? "field-changed" : "";
   }
 
   function saveProjectWithConfirm() {
-    if (!hasProjectChanges) {
-      window.alert("项目信息没有新的修改，不需要重复保存。");
-      return;
-    }
-    const summary = changedProjectFields.map((field) => {
-      const beforeValue = baselineProject[field] || "空";
-      const afterValue = projectForm[field] || "空";
-      return `${projectFieldLabels[field]}：${beforeValue} -> ${afterValue}`;
-    }).join("\n");
-    if (window.confirm(`确认保存以下修改？\n\n${summary}`)) {
-      saveProject.mutate();
-    }
+    void projectSync.flush().catch(() => undefined);
   }
-
-  useEffect(() => {
-    const handler = (event: BeforeUnloadEvent) => {
-      if (!hasProjectChanges) return;
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", handler);
-    return () => window.removeEventListener("beforeunload", handler);
-  }, [hasProjectChanges]);
-
-  useEffect(() => {
-    setProjectForm({ name: project.name, phase: project.phase, note: project.note });
-    setAllowArchivedEdit(false);
-    setEditingItemId(null);
-    setIsItemFormOpen(false);
-  }, [project.id, project.name, project.phase, project.note]);
 
   return (
     <div className="view-shell">
@@ -226,6 +254,7 @@ export function ProjectView({
         </div>
       </div>
 
+      {projectDraft.hasRestorableDraft && <div className="draft-banner">检测到项目信息草稿。<button onClick={restoreProjectDraft}>恢复草稿</button><button onClick={projectDraft.clearDraft}>忽略</button></div>}
       {draft.hasRestorableDraft && (
         <div className="draft-banner">
           检测到未完成草稿。
@@ -247,21 +276,21 @@ export function ProjectView({
         )}
         <div className="form-grid">
           <label className={changedClass("name")}>项目名称<input disabled={isArchivedLocked} value={projectForm.name} onChange={(event) => setProjectForm({ ...projectForm, name: event.target.value })} />
-            {changedProjectFields.includes("name") && <small>已修改，保存前会确认。</small>}
+            {changedProjectFields.includes("name") && <small>修改将自动保存到主机。</small>}
           </label>
           <label className={changedClass("phase")}>阶段<select disabled={isArchivedLocked} value={projectForm.phase} onChange={(event) => setProjectForm({ ...projectForm, phase: event.target.value })}>
             {settings.projectPhases.map((phase) => <option key={phase}>{phase}</option>)}
           </select>
-            {changedProjectFields.includes("phase") && <small>已修改，保存前会确认。</small>}
+            {changedProjectFields.includes("phase") && <small>修改将自动保存到主机。</small>}
           </label>
           <label className={`wide ${changedClass("note")}`}>备注<textarea disabled={isArchivedLocked} value={projectForm.note} onChange={(event) => setProjectForm({ ...projectForm, note: event.target.value })} />
-            {changedProjectFields.includes("note") && <small>已修改，保存前会确认。</small>}
+            {changedProjectFields.includes("note") && <small>修改将自动保存到主机。</small>}
           </label>
         </div>
-        <button className="primary-button" disabled={saveProject.isPending || isArchivedLocked || !projectForm.name.trim() || !hasProjectChanges} onClick={saveProjectWithConfirm}>
-          {saveProject.isPending ? "保存中..." : hasProjectChanges ? `确认保存 ${changedProjectFields.length} 项修改` : "无修改可保存"}
+        <button className="primary-button" disabled={projectSync.saving || isArchivedLocked || !projectForm.name.trim() || !hasProjectChanges} onClick={saveProjectWithConfirm}>
+          {projectSync.saving ? "保存中..." : hasProjectChanges ? "立即保存" : "已保存"}
         </button>
-        {saveProject.error && <div className="inline-error">{saveProject.error.message}</div>}
+        <SyncStatus status={projectSync.status} error={projectSync.error} value={projectForm} onReload={reloadProject} onRetry={saveProjectWithConfirm} />
       </section>
 
       <section className="panel entry-panel" ref={itemFormRef}>
@@ -301,12 +330,13 @@ export function ProjectView({
               onChange={updateItemForm}
             />
             <div className="action-row">
-              <button className="primary-button" disabled={saveItem.isPending || isArchivedLocked || !itemForm.inch || !itemForm.screenType} onClick={() => saveItem.mutate()}>
-                {saveItem.isPending ? "保存中..." : editingItemId ? "保存修改" : "保存一体机条目"}
+              <button className="primary-button" disabled={itemSync.saving || isArchivedLocked || !itemForm.inch || !itemForm.screenType} onClick={() => void finishItem()}>
+                {itemSync.saving ? "保存中..." : editingItemId ? "保存并结束编辑" : "完成本条并收起"}
               </button>
-              {editingItemId && <button className="secondary-button" disabled={saveItem.isPending} onClick={cancelItemEdit}>取消修改</button>}
+              {editingItemId && <button className="secondary-button" disabled={itemSync.saving} onClick={cancelItemEdit}>结束编辑</button>}
             </div>
-            {saveItem.error && <div className="inline-error">{saveItem.error.message}</div>}
+            <SyncStatus status={itemSync.status} error={itemSync.error} value={itemForm} onReload={reloadItem} onRetry={() => void itemSync.flush().catch(() => undefined)} />
+            {itemSync.dirty && (!itemForm.inch || !itemForm.screenType) && <div className="inline-note">请完成寸数和屏幕类型；未完成的条目暂存本浏览器，完成后才保存到主机。</div>}
           </>
         ) : (
           <div className="collapsed-entry-summary">
@@ -320,7 +350,7 @@ export function ProjectView({
         <h2>一体机条目</h2>
         {activeItems.length ? (
           <div className="item-grid">
-            {activeItems.map((item) => <ItemCard key={item.id} project={project} item={item} onEdit={editItem} onCopyToForm={copyItemToForm} />)}
+            {activeItems.map((item) => <ItemCard key={item.id} project={project} item={item} allowArchivedEdit={allowArchivedEdit} onEdit={editItem} onCopyToForm={copyItemToForm} />)}
           </div>
         ) : (
           <EmptyState title="暂无一体机条目" description="先录入寸数、屏幕类型和数量，统计图会自动更新。" />
@@ -471,26 +501,28 @@ function ItemForm({
 function ItemCard({
   project,
   item,
+  allowArchivedEdit,
   onEdit,
   onCopyToForm
 }: {
   project: Project;
   item: DeviceItem;
+  allowArchivedEdit: boolean;
   onEdit: (item: DeviceItem) => void;
   onCopyToForm: (item: DeviceItem) => void;
 }) {
   const queryClient = useQueryClient();
   const [openAttachmentMenu, setOpenAttachmentMenu] = useState<string | null>(null);
   const remove = useMutation({
-    mutationFn: () => api.deleteItem(project.id, item.id),
+    mutationFn: () => api.deleteItem(project.id, item.id, allowArchivedEdit),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["app-state"] })
   });
   const upload = useMutation({
-    mutationFn: ({ file, kind }: { file: File; kind: "render" | "orthographic" }) => api.uploadAttachment(project.id, item.id, kind, file),
+    mutationFn: ({ file, kind }: { file: File; kind: "render" | "orthographic" }) => api.uploadAttachment(project.id, item.id, kind, file, allowArchivedEdit),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["app-state"] })
   });
   const deleteAttachment = useMutation({
-    mutationFn: (attachmentId: string) => api.deleteAttachment(project.id, item.id, attachmentId),
+    mutationFn: (attachmentId: string) => api.deleteAttachment(project.id, item.id, attachmentId, allowArchivedEdit),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["app-state"] })
   });
   const revealAttachment = useMutation({

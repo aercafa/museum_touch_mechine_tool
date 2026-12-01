@@ -1,0 +1,26 @@
+# Optional public-domain ingress. The base Compose file remains loopback-only.
+services:
+  workbench:
+    environment:
+      WORKBENCH_ALLOWED_ORIGINS: https://${WORKBENCH_DOMAIN:?Set your domain in .env}
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      WORKBENCH_DOMAIN: ${WORKBENCH_DOMAIN:?Set your domain in .env}
+      WORKBENCH_AUTH_USER: ${WORKBENCH_AUTH_USER:?Set a login name in .env}
+      WORKBENCH_AUTH_HASH: ${WORKBENCH_AUTH_HASH:?Set a bcrypt password hash in .env}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      workbench:
+        condition: service_healthy
+volumes:
+  caddy-data:
+  caddy-config:

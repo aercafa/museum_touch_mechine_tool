@@ -1,8 +1,47 @@
-# 博物馆一体机统计工作台
+# 文博项目档案与展示工作台
 
-本项目是本地运行的 MVP 工作台，用于统计博物馆项目中的一体机设备信息。
+本项目用于维护博物馆项目资料、设备配置与设计成果，并为外部终端提供浏览和汇报界面。Windows 主机保存唯一业务数据，其他终端读取主机最新项目与图片。
 
-## 启动
+## 项目接续
+
+先读 [HANDOFF.md](HANDOFF.md)：包含 2026-12-01 核对的前端、后端、JSON 数据存储、部署与迁移方案、数据快照及历史文档和实现之间的差异。
+
+## Mac / 外部观看终端：连接主机，不建立新数据库
+
+**Mac 上的 127.0.0.1 指向 Mac 自己，不是 Windows 主机。** 独立运行主机 Compose 会创建一份空库，GitHub 和 Docker 镜像不包含业务资料。
+
+首选：在已获准联网的 Mac 浏览器打开 Windows 主机的实际共享 HTTPS 网址。首页是项目展示：项目一览、阶段、设备配置、效果图/三视图、大图预览与汇报模式；主机保存后主动通知页面更新。
+
+若希望在 Mac 本地运行观看端，则拉取源码后配置上游地址：
+
+```bash
+git clone https://github.com/aercafa/museum_touch_mechine_tool.git
+cd museum_touch_mechine_tool
+cp .env.viewer.example .env.viewer
+# 编辑 .env.viewer，把 WORKBENCH_UPSTREAM_URL 填为 Windows 主机实际共享网址
+docker compose --env-file .env.viewer -f compose.viewer.yaml up -d --build
+```
+
+观看端没有本地业务数据库，项目、图片和实时通知均直接来自主机；只提供观看接口，无法通过它修改项目。如果之前在 Mac 启动了独立主机服务，先在原项目目录执行 `docker compose stop workbench` 释放端口，原卷保留。
+
+## Windows 主机：维护、存储和共享
+
+主机使用 `docker compose up -d --build`。首页 `/` 用于展示和汇报，`/edit` 用于维护与自动保存。现有业务数据在 Docker 卷中，不因更新镜像清空。
+
+跨网络优先使用容器内 Tailscale，无需在 Windows 安装系统服务：
+
+```bash
+docker compose -f compose.yaml -f compose.tailscale.yaml up -d
+docker compose -f compose.yaml -f compose.tailscale.yaml logs --tail 20 tailscale
+```
+
+由本人打开日志中的认证链接并授权此主机加入自己的 tailnet；Mac 连接同一获准网络后访问该主机地址。未完成网络授权前，Mac 无法读取主机数据。不要把真实资料提交到公开仓库来填充空库。
+
+详细步骤、实时更新和离线说明见 [部署指南](docs/docker-deployment.md)，方案依据见 [决策记录](docs/shared-host-design.md)。
+
+## 本地 Node 模式（独立数据）
+
+以下方式用于独立本地运行与开发。已迁入 Docker 的主机请使用 Docker 启动器，实时业务数据在 Docker 卷中，旧项目根目录的数据是迁移前保留副本。
 
 环境要求：
 

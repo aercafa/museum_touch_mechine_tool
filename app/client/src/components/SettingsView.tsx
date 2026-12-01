@@ -1,26 +1,41 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { Settings, SizeLibraryItem } from "../types/domain";
+import { useSyncedForm } from "../hooks/useSyncedForm";
+import { SyncStatus } from "./SyncStatus";
+import { useDraft } from "../hooks/useDraft";
 import { api, exportUrl } from "../utils/api";
 
-export function SettingsView({ settings, sizeItems }: { settings: Settings; sizeItems: SizeLibraryItem[] }) {
+export function SettingsView({ settings, sizeItems, sizeVersion }: { settings: Settings; sizeItems: SizeLibraryItem[]; sizeVersion: number }) {
   const queryClient = useQueryClient();
-  const [form, setForm] = useState(settings);
+  const invalidate = () => { void queryClient.invalidateQueries({ queryKey: ["app-state"] }); };
+  const settingsSync = useSyncedForm({
+    value: settings, version: settings.version, enabled: true,
+    save: async (value, version) => (await api.updateSettings({ ...value, version })).version,
+    onSaved: () => { invalidate(); void settingsDraft.clearDraft(); }
+  });
+  const settingsDraft = useDraft("settings-draft", { value: settingsSync.value, version: settingsSync.session.getVersion() }, settingsSync.dirty);
+  const form = settingsSync.value;
+  const setForm = settingsSync.setValue;
   const [importFile, setImportFile] = useState<File | null>(null);
   const [fullPackageFile, setFullPackageFile] = useState<File | null>(null);
-  const [editableSizes, setEditableSizes] = useState(sizeItems);
-  const save = useMutation({
-    mutationFn: api.updateSettings,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["app-state"] })
+  const sizesSync = useSyncedForm({
+    value: sizeItems, version: sizeVersion, enabled: true,
+    isValid: (items) => items.every((item) => Boolean(item.inch.trim() && item.screenType.trim())),
+    save: async (items, version) => (await api.updateSizeLibraryItems(items, version)).version,
+    onSaved: () => { invalidate(); void sizesDraft.clearDraft(); }
   });
+  const sizesDraft = useDraft("size-library-draft", { value: sizesSync.value, version: sizesSync.session.getVersion() }, sizesSync.dirty);
+  const editableSizes = sizesSync.value;
+  const setEditableSizes = sizesSync.setValue;
+  const save = { isPending: settingsSync.saving, error: settingsSync.error ? new Error(settingsSync.error) : null,
+    isSuccess: settingsSync.status === "saved", mutate: (_value: Settings) => { void settingsSync.flush().catch(() => undefined); } };
   const importSize = useMutation({
     mutationFn: (file: File) => api.importSizeLibrary(file),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["app-state"] })
   });
-  const saveSizes = useMutation({
-    mutationFn: api.updateSizeLibraryItems,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["app-state"] })
-  });
+  const saveSizes = { isPending: sizesSync.saving, error: sizesSync.error ? new Error(sizesSync.error) : null,
+    data: undefined as { saved: number } | undefined, mutate: (_items: SizeLibraryItem[]) => { void sizesSync.flush().catch(() => undefined); } };
   const testAi = useMutation({
     mutationFn: api.testAi
   });
@@ -32,12 +47,8 @@ export function SettingsView({ settings, sizeItems }: { settings: Settings; size
   const listValue = (items: string[]) => items.join("\n");
   const parseList = (value: string) => value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean);
 
-  useEffect(() => {
-    setEditableSizes(sizeItems);
-  }, [sizeItems]);
-
   function updateSize(index: number, patch: Partial<SizeLibraryItem>) {
-    setEditableSizes((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, ...patch } : item));
+    setEditableSizes(editableSizes.map((item, itemIndex) => itemIndex === index ? { ...item, ...patch } : item));
   }
 
   return (
@@ -52,7 +63,8 @@ export function SettingsView({ settings, sizeItems }: { settings: Settings; size
         </button>
       </div>
 
-      {save.error && <div className="inline-error">{save.error.message}</div>}
+      <SyncStatus status={settingsSync.status} error={settingsSync.error} value={{ ...form, aiRecognition: { ...form.aiRecognition, apiKey: "（已隐藏）" } }} onRetry={() => save.mutate(form)} onReload={() => { if (confirm("确认载入主机设置并替换本机输入？")) settingsSync.session.reload(settings, settings.version); }} />
+      {settingsDraft.hasRestorableDraft && <div className="draft-banner">检测到设置草稿。<button onClick={async () => { const draft = await settingsDraft.restoreDraft(); if (draft) { settingsSync.session.reload(settings, draft.version); settingsSync.setValue(draft.value); } }}>保留并查看草稿</button><button onClick={settingsDraft.clearDraft}>忽略</button></div>}
       {save.isSuccess && <div className="inline-success">设置已保存</div>}
 
       <section className="settings-section">
@@ -98,7 +110,7 @@ export function SettingsView({ settings, sizeItems }: { settings: Settings; size
         </button>
         {testAi.data && <div className="inline-success">{testAi.data.message}</div>}
         {testAi.error && <div className="inline-error">{testAi.error.message}</div>}
-        <div className="inline-note">API Key 仅保存在本地 settings.json。默认关闭，不会主动上传表格。</div>
+        <div className="inline-note">API Key 保存在主机设置中，仅在启用 AI 并导入表格或测试连接时使用。</div>
       </section>
 
       <section className="settings-section option-grid">
@@ -167,6 +179,8 @@ export function SettingsView({ settings, sizeItems }: { settings: Settings; size
             )}
           </div>
         )}
+        <SyncStatus status={sizesSync.status} error={sizesSync.error} value={editableSizes} onRetry={() => saveSizes.mutate(editableSizes)} onReload={() => { if (confirm("确认载入主机尺寸库并替换本机输入？")) sizesSync.session.reload(sizeItems, sizeVersion); }} />
+        {sizesDraft.hasRestorableDraft && <div className="draft-banner">检测到尺寸库草稿。<button onClick={async () => { const draft = await sizesDraft.restoreDraft(); if (draft) { sizesSync.session.reload(sizeItems, draft.version); sizesSync.setValue(draft.value); } }}>恢复草稿</button><button onClick={sizesDraft.clearDraft}>忽略</button></div>}
         <div className="size-editor-header">
           <h3>尺寸库编辑</h3>
           <div className="action-row">

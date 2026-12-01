@@ -1,0 +1,12 @@
+# Run this file ALONE on a viewing terminal. No database or data volume is created.
+name: museum-workbench-viewer
+services:
+  viewer:
+    build: .
+    image: museum-workbench:local
+    restart: unless-stopped
+    init: true
+    environment:
+      WORKBENCH_UPSTREAM_URL: ${WORKBENCH_UPSTREAM_URL:?Set the Windows host shared URL, not localhost}
+    ports:
+      - "127.0.0.1:${VIEWER_PORT:-3100}:3100"

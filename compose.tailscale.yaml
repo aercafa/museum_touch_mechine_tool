@@ -1,0 +1,18 @@
+services:
+  tailscale:
+    image: tailscale/tailscale:stable
+    hostname: museum-workbench
+    restart: unless-stopped
+    environment:
+      TS_HOSTNAME: museum-workbench
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "true"
+      TS_AUTH_ONCE: "true"
+      TS_SERVE_CONFIG: /config/serve.json
+    volumes:
+      - tailscale-state:/var/lib/tailscale
+      - ./deploy/tailscale-serve.json:/config/serve.json:ro
+    depends_on:
+      - workbench
+volumes:
+  tailscale-state:
