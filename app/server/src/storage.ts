@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { nanoid } from "nanoid";
+import { notifyChange } from "./changes.js";
 import type { Database, Project, Settings, SizeLibrary } from "./types.js";
 
 export const ROOT_DIR = path.resolve(process.env.WORKBENCH_DATA_ROOT || process.cwd());
@@ -11,6 +12,7 @@ export const BACKUPS_DIR = path.join(ROOT_DIR, "backups");
 export const DATABASE_PATH = path.join(DATA_DIR, "database.json");
 export const SETTINGS_PATH = path.join(DATA_DIR, "settings.json");
 export const SIZE_LIBRARY_PATH = path.join(DATA_DIR, "size-library.json");
+export const INSTANCE_PATH = path.join(DATA_DIR, "instance.json");
 
 const now = () => new Date().toISOString();
 
@@ -25,6 +27,7 @@ async function atomicJson(filePath: string, value: unknown) {
       await file.close();
     }
     await fs.rename(temporary, filePath);
+    notifyChange();
   } finally {
     await fs.unlink(temporary).catch(() => undefined);
   }
@@ -86,6 +89,7 @@ export async function ensureRuntimeFiles() {
   await ensureJson(DATABASE_PATH, defaultDatabase());
   await ensureJson(SETTINGS_PATH, defaultSettings());
   await ensureJson(SIZE_LIBRARY_PATH, defaultSizeLibrary());
+  await ensureJson(INSTANCE_PATH, { id: nanoid() });
 }
 
 async function ensureJson(filePath: string, value: unknown) {

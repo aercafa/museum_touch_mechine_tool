@@ -10,12 +10,15 @@ import { nanoid } from "nanoid";
 import { allProjectsCsv, projectRows, statsCsv } from "./csv.js";
 import { calculateStats } from "./stats.js";
 import { assertVersion, exclusive } from "./concurrency.js";
+import { changeStream, closeChangeStreams, revision } from "./changes.js";
+import { viewerGateway } from "./viewerGateway.js";
 import {
   ATTACHMENTS_DIR,
   BACKUPS_DIR,
   DATABASE_PATH,
   DATA_DIR,
   ROOT_DIR,
+  INSTANCE_PATH,
   SETTINGS_PATH,
   SIZE_LIBRARY_PATH,
   createProject,
@@ -24,6 +27,7 @@ import {
   defaultSizeLibrary,
   ensureRuntimeFiles,
   readDatabase,
+  readJson,
   readSettings,
   readSizeLibrary,
   touchProject,
@@ -58,6 +62,17 @@ app.use((req, res, next) => {
   next();
 });
 app.get("/api/health", (_req, res) => { res.json({ ok: true }); });
+app.get("/api/presentation/events", changeStream);
+app.get("/api/presentation/state", asyncRoute(async (_req, res) => {
+  const database = await readDatabase();
+  const instance = await readJson(INSTANCE_PATH, { id: "unknown" });
+  res.json({
+    projects: database.projects.filter((project) => !project.deleted).map((project) => ({ ...project, items: project.items.filter((item) => !item.deleted) })),
+    stats: calculateStats(database),
+    source: { id: instance.id, label: process.env.WORKBENCH_HOST_NAME || "文博项目主机", publicUrl: process.env.WORKBENCH_PUBLIC_URL || undefined },
+    revision: revision(), syncedAt: now(), mode: "host", canEdit: true
+  });
+}));
 app.use(express.json({ limit: "10mb" }));
 app.use("/attachments", express.static(ATTACHMENTS_DIR));
 
@@ -1128,11 +1143,15 @@ app.use((error: Error & { status?: number }, _req: express.Request, res: express
   res.status(error.status || 500).json({ message: error.message || "服务器错误" });
 });
 
-await ensureRuntimeFiles();
-const server = app.listen(port, host, () => {
+const upstream = process.env.WORKBENCH_UPSTREAM_URL;
+if (!upstream) await ensureRuntimeFiles();
+const server = (upstream ? viewerGateway(upstream) : app).listen(port, host, () => {
   console.log(`API running at http://${host}:${port}`);
 });
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
-  process.once(signal, () => { server.close(() => process.exit(0)); });
+  process.once(signal, () => {
+    closeChangeStreams();
+    server.close(() => process.exit(0));
+  });
 }

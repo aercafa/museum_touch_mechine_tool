@@ -149,3 +149,14 @@ export interface AppStatePayload {
   settings: Settings;
   stats: DashboardStats;
 }
+
+export interface PresentationPayload {
+  projects: Project[];
+  stats: DashboardStats;
+  source: { id: string; label: string; publicUrl?: string };
+  revision: string;
+  syncedAt: string;
+  mode: "host" | "viewer";
+  canEdit: boolean;
+  connectedHost?: string;
+}

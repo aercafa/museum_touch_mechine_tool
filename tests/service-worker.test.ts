@@ -10,6 +10,7 @@ test("first successful visit caches entry modules for offline reopening, excludi
   const key = (request: any) => new URL(typeof request === "string" ? request : request.url, "https://host.test").pathname;
   const fetcher = async (request: any) => {
     if (!online) throw new Error("host offline");
+    if (key(request) === "/shell-assets.json") return new Response(JSON.stringify(["assets/lazy-project.js"]));
     return new Response(key(request) === "/" ? '<script src="/assets/main.js"></script><link href="/assets/style.css">' : "module or CSS");
   };
   const cache = {
@@ -25,7 +26,7 @@ test("first successful visit caches entry modules for offline reopening, excludi
   listeners.install({ waitUntil: (promise: Promise<unknown>) => { installed = promise; } });
   await installed;
   online = false;
-  for (const [url, mode] of [["/", "navigate"], ["/assets/main.js", "cors"], ["/assets/style.css", "cors"]]) {
+  for (const [url, mode] of [["/", "navigate"], ["/assets/main.js", "cors"], ["/assets/style.css", "cors"], ["/assets/lazy-project.js", "cors"]]) {
     let result!: Promise<Response>;
     listeners.fetch({ request: { url: "https://host.test" + url, method: "GET", mode }, respondWith: (promise: Promise<Response>) => { result = promise; } });
     assert.equal((await result).status, 200);
