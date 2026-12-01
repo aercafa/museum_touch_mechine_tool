@@ -43,6 +43,8 @@ docker compose -f compose.yaml -f compose.tailscale.yaml logs --tail 20 tailscal
 
 由本人打开日志中的 `login.tailscale.com` 认证链接，登录并授权 **museum-workbench** 加入自己的 tailnet。该链接及认证状态不要上传 GitHub。Mac 等客户端安装 Tailscale 并连接到同一获准网络。
 
+首次认证等待时间设为 30 分钟，避免容器默认 60 秒启动超时在用户登录前反复重启。认证链接过期时重新查看当前容器日志，不使用旧链接。
+
 Windows 完成授权后，在主机项目根目录运行：
 
 ```powershell
