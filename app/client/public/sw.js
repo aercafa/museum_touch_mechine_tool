@@ -1,7 +1,16 @@
 // Cache only the application shell. Business data and attachments are never cached here.
 const CACHE = "museum-workbench-shell-v1";
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.add("/")));
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE);
+    const response = await fetch("/", { cache: "no-cache" });
+    if (!response.ok) throw new Error("Application shell unavailable");
+    const html = await response.clone().text();
+    const assets = [...html.matchAll(/(?:src|href)=["'](\/assets\/[^"']+)["']/g)].map((match) => match[1]);
+    // Cache initial modules before taking control, including a first-ever visit.
+    await cache.addAll([...new Set(assets)]);
+    await cache.put("/", response);
+  })());
   self.skipWaiting();
 });
 self.addEventListener("activate", (event) => { event.waitUntil(self.clients.claim()); });
