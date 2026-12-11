@@ -12,6 +12,7 @@ import { calculateStats } from "./stats.js";
 import { assertVersion, exclusive } from "./concurrency.js";
 import { changeStream, closeChangeStreams, revision } from "./changes.js";
 import { viewerGateway } from "./viewerGateway.js";
+import { moveUploadedFile } from "./uploadFiles.js";
 import {
   ATTACHMENTS_DIR,
   BACKUPS_DIR,
@@ -926,7 +927,7 @@ async function storeAttachment(req: express.Request, res: express.Response, type
   const absoluteDir = path.join(ATTACHMENTS_DIR, relativeDir);
   await fs.mkdir(absoluteDir, { recursive: true });
   const destination = path.join(absoluteDir, storedName);
-  await fs.rename(req.file.path, destination);
+  await moveUploadedFile(req.file.path, destination);
   const attachment = {
     id: nanoid(),
     fileName: req.file.originalname,
